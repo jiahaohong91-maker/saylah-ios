@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       machine:
-        description: "Which GitHub Mac to use. Try the Intel one when the Apple-chip Macs are all busy."
+        description: "Which GitHub Mac to use. The Intel one starts sooner when the Apple-chip Macs are busy, but is many times slower, so simulator steps can time out on it."
         type: choice
         default: macos-26
         options:

@@ -67,7 +67,9 @@ final class HandOffTests: XCTestCase {
         XCTAssertEqual(app.history.count, 1, "the dictation is saved in History")
 
         // 3. The microphone is kept ready, so the next tap needs no app switch.
-        XCTAssertTrue(Bridge.readState().isAlive && Bridge.readState().micReady)
+        await waitUntil("the keyboard sees the microphone is still ready") {
+            Bridge.readState().isAlive && Bridge.readState().micReady
+        }
         rig.field.text = ""
         rig.tapMic()
         await waitUntil("the app listens again without being opened") { app.dictation.phase == .listening }
