@@ -118,7 +118,16 @@ struct OnboardingView: View {
             .buttonStyle(.bordered)
             .controlSize(.large)
             Button {
-                model.update { $0.onboardingDone = true }
+                // The keyboard's mic button uses the permission given to the app,
+                // and only the app can show the question.
+                if TestSupport.isUITest || TestSupport.fake {
+                    model.update { $0.onboardingDone = true }
+                } else {
+                    Task {
+                        _ = await AudioRecorder.requestPermission()
+                        model.update { $0.onboardingDone = true }
+                    }
+                }
             } label: {
                 Text("Done").frame(maxWidth: .infinity)
             }
@@ -134,8 +143,9 @@ struct KeyboardSteps: View {
         VStack(alignment: .leading, spacing: 10) {
             step(1, "Open the iPhone Settings app, then SayLah.")
             step(2, "Tap Keyboards and switch on SayLah.")
-            step(3, "Switch on Allow Full Access. Dictation needs it so the keyboard can talk to the app. Typing works without it.")
-            step(4, "In any app, hold the globe key and choose SayLah.")
+            step(3, "Switch on Allow Full Access. Dictation needs it. Typing works without it.")
+            step(4, "Allow the microphone when SayLah asks, so the keyboard's mic button can record.")
+            step(5, "In any app, hold the globe key and choose SayLah.")
         }
     }
 

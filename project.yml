@@ -55,6 +55,8 @@ targets:
           - "*.entitlements"
       - path: Shared
     dependencies:
+      # The keyboard uses the same engine as the app when it records by itself.
+      - package: SayLahCore
       - sdk: libsqlite3.tbd
     settings:
       base:

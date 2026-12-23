@@ -34,7 +34,8 @@ final class KeyboardRig {
     private let suite: String
 
     /// `isolatedSignals: false` lets the keyboard signal the real app in the same process.
-    init(width: CGFloat = 393, dark: Bool = false, isolatedSignals: Bool = true) {
+    /// `configure` runs before the keyboard loads, for tests that give it a stand-in microphone.
+    init(width: CGFloat = 393, dark: Bool = false, isolatedSignals: Bool = true, configure: ((KeyboardViewController) -> Void)? = nil) {
         let id = UUID().uuidString
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("saylah-kb-\(id)", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -58,6 +59,9 @@ final class KeyboardRig {
         keyboard.proxyOverride = field
         keyboard.fullAccessOverride = true
         keyboard.globeOverride = true
+        // Recording inside the keyboard stays off unless a test asks for it.
+        keyboard.localMicAllowed = false
+        configure?(keyboard)
         keyboard.loadViewIfNeeded()
         keyboard.view.frame = frame
         w.addSubview(keyboard.view)

@@ -17,6 +17,7 @@ struct SayLahApp: App {
             switch phase {
             case .active:
                 model.dictation.appBecameActive()
+                model.importKeyboardDictations()
             case .background:
                 model.dictation.appEnteredBackground()
             default:

@@ -1,4 +1,5 @@
 import UIKit
+import SayLahCore
 
 /// The SayLah keyboard: a normal typing keyboard (English, plus basic
 /// pinyin for Chinese) with a microphone bar on top.
@@ -57,6 +58,15 @@ final class KeyboardViewController: UIInputViewController {
     var proxyOverride: UITextDocumentProxy?
     var fullAccessOverride: Bool?
     var globeOverride: Bool?
+
+    // Recording inside the keyboard (see LocalDictation.swift).
+    /// The tests switch this off, or supply their own sound and Gemini reply.
+    var localMicAllowed = true
+    var audioSourceOverride: KeyboardAudioSource?
+    var geminiOverride: GeminiClient?
+    /// Recording here failed, so the mic button opens the app until the keyboard is next loaded.
+    private(set) var localMicBroken = false
+    private var local: LocalDictation?
     private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
     private var fullAccess: Bool { fullAccessOverride ?? hasFullAccess }
 
@@ -115,6 +125,8 @@ final class KeyboardViewController: UIInputViewController {
         updateShiftForContext()
         refreshSuggestions()
         startPolling()
+        // Get the recorder ready now, so the first mic tap starts at once.
+        _ = prepareLocalMic(config: config)
         poll()
     }
 
@@ -124,6 +136,8 @@ final class KeyboardViewController: UIInputViewController {
         deleteTimer?.invalidate()
         deleteTimer = nil
         preview.isHidden = true
+        // Never keep recording once the keyboard is out of sight.
+        local?.cancel()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -818,7 +832,25 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if !styleChosen { style = config.defaultStyle }
+        if let local = local, local.isBusy {
+            if local.phase == .writing {
+                flash("Still writing… hold on.")
+            } else {
+                local.stop()
+                signalFeedback()
+            }
+            refreshStatus()
+            return
+        }
         let state = Bridge.readState()
+        if !(state.isAlive && state.micReady), let local = prepareLocalMic(config: config) {
+            // Record right here, without leaving the app the user is typing in.
+            waitingForApp = false
+            local.start(style: style)
+            signalFeedback()
+            refreshStatus()
+            return
+        }
         if state.isAlive && state.micReady {
             switch state.phase {
             case .listening:
@@ -841,6 +873,49 @@ final class KeyboardViewController: UIInputViewController {
             }
         }
         poll()
+    }
+
+    /// The recorder that works inside the keyboard, or nil when the app has to
+    /// record instead: the setting is off, Full Access is off, or it failed.
+    private func prepareLocalMic(config: Bridge.Config) -> LocalDictation? {
+        guard localMicAllowed, config.localMic, config.ready, config.hasKey, fullAccess, !localMicBroken,
+              Bridge.container != nil, let root = view else { return nil }
+        if let local = local { return local }
+        let source = audioSourceOverride ?? WebAudioCapture()
+        let made = LocalDictation(source: source)
+        made.client = geminiOverride
+        made.onChange = { [weak self] in self?.refreshStatus() }
+        made.onText = { [weak self] text in self?.typeDictation(text) }
+        made.onProblem = { [weak self] message, micUnavailable in
+            guard let self = self else { return }
+            if micUnavailable {
+                self.localMicBroken = true
+                self.flash(message + " Tap the mic again to record in the SayLah app.", seconds: 7)
+            } else {
+                self.flash(message, seconds: 5)
+            }
+        }
+        source.attach(to: root)
+        local = made
+        return made
+    }
+
+    /// A firmer tap than a key press, when listening starts or stops.
+    private func signalFeedback() {
+        if config.sounds && fullAccess { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    }
+
+    /// Types a finished dictation and offers Undo for a few seconds.
+    private func typeDictation(_ text: String) {
+        commitPinyinRaw()
+        proxy.insertText(text)
+        lastInsertCount = text.count
+        undoUntil = Date().addingTimeInterval(8)
+        waitingForApp = false
+        lastCorrection = nil
+        updateShiftForContext()
+        refreshSuggestions()
+        refreshStatus()
     }
 
     /// Opens the SayLah app. Keyboards have no official way to open another
@@ -887,14 +962,7 @@ final class KeyboardViewController: UIInputViewController {
         if pollCount % 8 == 0 { loadConfig() }
         if let result = Bridge.readResult(), result.isFresh, result.id != defaults.string(forKey: "lastResultID") {
             defaults.set(result.id, forKey: "lastResultID")
-            commitPinyinRaw()
-            proxy.insertText(result.text)
-            lastInsertCount = result.text.count
-            undoUntil = Date().addingTimeInterval(8)
-            waitingForApp = false
-            lastCorrection = nil
-            updateShiftForContext()
-            refreshSuggestions()
+            typeDictation(result.text)
         }
         refreshStatus()
     }
@@ -922,7 +990,17 @@ final class KeyboardViewController: UIInputViewController {
         var text = ""
         var listening = false
         var busy = false
-        if alive && state.phase == .listening {
+        let here = local?.phase ?? .idle
+        if here == .listening {
+            text = "Listening… tap to stop"
+            listening = true
+        } else if here == .writing {
+            text = "Writing…"
+            busy = true
+        } else if here == .starting {
+            text = "Starting…"
+            busy = true
+        } else if alive && state.phase == .listening {
             text = "Listening… tap to stop"
             listening = true
         } else if alive && state.phase == .transcribing {

@@ -146,12 +146,18 @@ struct SettingsView: View {
                     Text("Files are saved one per day. The default folder appears in the Files app under On My iPhone > SayLah. Some storage apps, including Google Drive, may not let other apps write into their folders; iCloud Drive does.")
                 }
 
-                Section("Keyboard") {
+                Section {
                     Toggle("Auto-correction", isOn: model.binding(\.autocorrect))
                     Toggle("Vibrate on each key", isOn: model.binding(\.keyHaptics))
+                    Toggle("Record inside the keyboard", isOn: model.binding(\.keyboardMic))
+                        .accessibilityIdentifier("settings-keyboard-mic")
                     LabeledContent("SayLah keyboard", value: model.keyboardAdded ? "On" : "Not turned on")
                     Button("How to turn it on") { showKeyboardHelp = true }
                     Button("Open Settings") { model.openSystemSettings() }
+                } header: {
+                    Text("Keyboard")
+                } footer: {
+                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.")
                 }
 
                 Section {

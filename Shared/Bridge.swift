@@ -2,17 +2,18 @@ import Foundation
 
 /// How the app and its keyboard talk to each other.
 ///
-/// iOS does not let a keyboard use the microphone or (without Full Access)
-/// the network, so the app does the recording and the Gemini call. They
-/// share a folder (the App Group container) and send each other wake-up
-/// signals (Darwin notifications, which carry no data).
+/// iOS does not officially let a keyboard use the microphone, so the app can
+/// do the recording and the Gemini call. They share a folder (the App Group
+/// container) and send each other wake-up signals (Darwin notifications,
+/// which carry no data).
 ///
 ///   keyboard -> app : signals "start.<style>", "stop", "cancel"
 ///   app -> keyboard : files state.json / result.json / config.json, plus a
 ///                     "changed" signal so the keyboard re-reads them
 ///
-/// The keyboard only ever READS the shared folder, so typing keeps working
-/// without Full Access.
+/// Typing only ever READS the shared folder, so it keeps working without Full
+/// Access. Recording inside the keyboard (see Kit.swift) needs Full Access
+/// and writes finished dictations to the shared folder for the app's history.
 enum Bridge {
     static var groupID: String {
         (Bundle.main.object(forInfoDictionaryKey: "SLAppGroup") as? String) ?? ""
@@ -86,6 +87,8 @@ enum Bridge {
         var keyHaptics: Bool = true
         /// The user's own words: never auto-corrected, and offered while typing.
         var words: [String] = []
+        /// The mic button may record inside the keyboard instead of opening the app.
+        var localMic: Bool = false
 
         init() {}
 
@@ -101,6 +104,7 @@ enum Bridge {
             autocorrect = (try? c.decodeIfPresent(Bool.self, forKey: .autocorrect)) ?? true
             keyHaptics = (try? c.decodeIfPresent(Bool.self, forKey: .keyHaptics)) ?? true
             words = (try? c.decodeIfPresent([String].self, forKey: .words)) ?? []
+            localMic = (try? c.decodeIfPresent(Bool.self, forKey: .localMic)) ?? false
         }
     }
 

@@ -65,6 +65,7 @@ def main():
         check(kinfo.get("CFBundleShortVersionString") == info.get("CFBundleShortVersionString") and kinfo.get("CFBundleVersion") == info.get("CFBundleVersion"),
               "keyboard and app have the same version numbers")
         check(kinfo.get("SLAppGroup") == info.get("SLAppGroup"), "keyboard and app use the same shared folder")
+        check(bool(kinfo.get("NSMicrophoneUsageDescription")), "keyboard has a microphone message, for recording inside the keyboard")
         db = os.path.join(ext, "pinyin.sqlite")
         check(os.path.exists(db) and os.path.getsize(db) > 1_000_000, "Chinese dictionary is included with the keyboard")
         check(os.path.exists(os.path.join(ext, "PrivacyInfo.xcprivacy")), "keyboard privacy manifest is included")

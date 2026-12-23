@@ -59,6 +59,7 @@ final class AppModel: ObservableObject {
         hasKey = TestSupport.fake ? true : (AppModel.isUITest ? false : !Keychain.readKey().isEmpty)
         checkSummary = st.lastCheck()
         syncKeyboardConfig()
+        importKeyboardDictations()
     }
 
     // MARK: settings
@@ -96,8 +97,49 @@ final class AppModel: ObservableObject {
         c.keyHaptics = settings.keyHaptics
         // The user's own words first, then the built-in Singlish spellings.
         c.words = Array(corrections.map { $0.meant }.filter { !$0.isEmpty }.prefix(300)) + Singlish.terms.map { $0.spelling }
+        c.localMic = settings.keyboardMic
         Bridge.writeConfig(c)
+        syncKit()
         Signal.post(Bridge.signal(Bridge.changedSignal))
+    }
+
+    private var kitSamplesSignature = ""
+
+    /// Gives the keyboard what it needs to transcribe by itself (see Kit.swift),
+    /// or takes it away when recording inside the keyboard is switched off.
+    private func syncKit() {
+        guard settings.keyboardMic, settings.consentAccepted, hasKey else {
+            Kit.clear()
+            kitSamplesSignature = ""
+            return
+        }
+        var pack = Kit.Pack()
+        pack.key = Keychain.readKey()
+        pack.settings = settings
+        pack.corrections = corrections
+        Kit.write(pack)
+        // The voice samples are large, so they are only rewritten when they change.
+        let chosen = samples.filter { $0.use }.map { "\($0.id):\($0.baselineErr ?? -1)" }.joined(separator: ",")
+        let signature = "\(settings.useSamples)|\(settings.sampleCount)|\(chosen)"
+        if signature != kitSamplesSignature {
+            // Half the app's allowance: a keyboard has much less memory to work with.
+            let refs = settings.useSamples ? store.pickSamples(count: settings.sampleCount, maxTotalSeconds: 45) : []
+            Kit.writeSamples(refs.map { Kit.Sample(text: $0.text, base64: $0.base64) })
+            kitSamplesSignature = signature
+        }
+    }
+
+    /// Dictations the keyboard made by itself wait in a shared inbox until
+    /// the app is next opened; this moves them into History.
+    func importKeyboardDictations() {
+        let waiting = Kit.drain()
+        if waiting.isEmpty { return }
+        let known = Set(store.history.map { $0.id })
+        for entry in waiting where !known.contains(entry.id) {
+            store.addHistory(entry)
+            if settings.saveToFolder { _ = FolderSaver.append(entry, includeOriginal: settings.saveOriginal) }
+        }
+        history = store.history
     }
 
     func say(_ message: String) {
@@ -220,22 +262,26 @@ final class AppModel: ObservableObject {
         if peak < 0.004 { return "The microphone picked up no sound." }
         guard store.addSample(text: text, wav: wav, durationSec: seconds) != nil else { return "Could not save the recording." }
         samples = store.samples
+        syncKeyboardConfig()
         return nil
     }
 
     func setSampleUse(_ id: String, _ use: Bool) {
         store.updateSample(id: id) { $0.use = use }
         samples = store.samples
+        syncKeyboardConfig()
     }
 
     func deleteSample(_ id: String) {
         store.deleteSample(id: id)
         samples = store.samples
+        syncKeyboardConfig()
     }
 
     func deleteAllSamples() {
         store.deleteAllSamples()
         samples = store.samples
+        syncKeyboardConfig()
     }
 
     // MARK: accuracy check
@@ -335,6 +381,9 @@ final class AppModel: ObservableObject {
             if summary.sentences > 0 {
                 self.store.saveCheck(summary)
                 self.checkSummary = summary
+                // The check re-ranks the voice samples, so pass the new order to the keyboard.
+                self.samples = self.store.samples
+                self.syncKeyboardConfig()
             }
             self.checkNote = stopped
             self.checkRunning = false
@@ -390,6 +439,8 @@ final class AppModel: ObservableObject {
         Keychain.saveKey("")
         FolderSaver.clearFolder()
         Bridge.clearResult()
+        Kit.clear()
+        _ = Kit.drain()
         hasKey = false
         settings = store.settings
         history = store.history

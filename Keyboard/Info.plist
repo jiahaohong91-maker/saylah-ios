@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SayLah records your voice only while you dictate, after you tap the microphone button, and turns what you say into text.</string>
 	<key>SLAppGroup</key>
 	<string>group.$(SL_BUNDLE_ID)</string>
 	<key>SLURLScheme</key>

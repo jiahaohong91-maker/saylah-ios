@@ -130,6 +130,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sounds = true
     public var autocorrect = true
     public var keyHaptics = true
+    /// The keyboard's mic button records without opening the app, where iOS allows it.
+    public var keyboardMic = true
     public var saveToFolder = false
     public var saveOriginal = false
     public var historyDays = 90
@@ -144,7 +146,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case model, backupModel, thinking, tidy, condenseMinWords, chineseScript, profile, defaultStyle, workStandardEnglish
         case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
         case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
-        case autocorrect, keyHaptics
+        case autocorrect, keyHaptics, keyboardMic
     }
 
     public init(from decoder: Decoder) throws {
@@ -168,6 +170,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         sounds = (try? c.decodeIfPresent(Bool.self, forKey: .sounds)) ?? d.sounds
         autocorrect = (try? c.decodeIfPresent(Bool.self, forKey: .autocorrect)) ?? d.autocorrect
         keyHaptics = (try? c.decodeIfPresent(Bool.self, forKey: .keyHaptics)) ?? d.keyHaptics
+        keyboardMic = (try? c.decodeIfPresent(Bool.self, forKey: .keyboardMic)) ?? d.keyboardMic
         saveToFolder = (try? c.decodeIfPresent(Bool.self, forKey: .saveToFolder)) ?? d.saveToFolder
         saveOriginal = (try? c.decodeIfPresent(Bool.self, forKey: .saveOriginal)) ?? d.saveOriginal
         historyDays = (try? c.decodeIfPresent(Int.self, forKey: .historyDays)) ?? d.historyDays

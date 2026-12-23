@@ -282,6 +282,7 @@ final class RulesAndStoreTests: XCTestCase {
         XCTAssertEqual(s.sampleCount, 8)
         XCTAssertEqual(s.model, "gemini-3.5-flash-lite")
         XCTAssertEqual(s.backupModel, "gemini-3.1-flash-lite")
+        XCTAssertTrue(s.keyboardMic, "recording inside the keyboard is on unless switched off")
     }
 
     func testStorePersistsEverything() throws {
