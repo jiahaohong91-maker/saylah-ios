@@ -39,7 +39,7 @@ public enum Singlish {
         Term("Pai Seh", "sorry, embarrassed", ["paiseh", "pai sei", "paisei", "pai say", "paisay"]),
         Term("shiok", "very good", ["syok", "shiock"]),
         Term("makan", "eat, food"),
-        Term("tabao", "takeaway", ["dabao", "da bao", "ta bao", "tapao", "dapao", "ta pau", "tapau"]),
+        Term("tabao", "takeaway", ["dabao", "da bao", "ta bao", "tapao", "dapao", "ta pau", "tapau", "tapow", "ta pow", "dapow"]),
         Term("kena", "", ["kana"]),
         Term("sian", "bored, tired of it", ["sien"]),
         Term("bo jio", "did not invite", ["bojio", "boh jio"]),
@@ -77,7 +77,7 @@ public enum Singlish {
         Term("leh"),
         Term("lor", "", ["loh"]),
         Term("meh"),
-        Term("sia", "", ["siah"]),
+        Term("sia", "", ["siah", "sial"]),
         Term("hor"),
         Term("liao", "already")
     ]
