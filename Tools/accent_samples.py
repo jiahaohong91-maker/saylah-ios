@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 import wave
@@ -63,9 +64,19 @@ def save_manifest(folder, items):
 
 
 def fetch(url, headers=None, body=None, timeout=120):
-    req = urllib.request.Request(url, data=body, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    """Reads a web address, trying again when the server is briefly unavailable."""
+    for attempt in range(4):
+        req = urllib.request.Request(url, data=body, headers=headers or {})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise
+        except urllib.error.URLError:
+            if attempt == 3:
+                raise
+        time.sleep(5 * (attempt + 1))
 
 
 def clean_reference(text):
