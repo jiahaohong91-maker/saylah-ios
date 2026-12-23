@@ -13,10 +13,17 @@ This is practical guidance, not legal advice.
 > SayLah > Keyboards > turn on SayLah and Allow Full Access, then in Notes
 > switch to the SayLah keyboard and tap the microphone.
 >
-> Full Access: the keyboard uses it only to exchange small status files with
-> its containing app through the shared App Group, so the app can do the
-> recording (keyboards cannot use the microphone). The keyboard does not use
-> the network and does not log keystrokes. Typing works without Full Access.
+> Full Access: the keyboard uses it only for dictation. After the user taps
+> its microphone button it records that one message, sends it to Google
+> Gemini with the user's own key, and types the reply; it also exchanges
+> small status files with its containing app through the shared App Group.
+> It does not log keystrokes. Typing works without Full Access.
+>
+> Microphone in the keyboard: recording starts only on a tap of the
+> microphone button, the keyboard shows "Listening" with a red stop button
+> while it runs, iOS shows its microphone indicator, and recording stops by
+> itself if the keyboard is dismissed. The setting "Record inside the
+> keyboard" turns this off; the app then does the recording.
 >
 > Background audio: used only while the user is dictating, or for the short
 > "keep the microphone ready" time the user chooses in Settings, so that a
@@ -36,6 +43,7 @@ Create a separate Gemini key for the reviewer and delete it after approval.
 | Keyboard must work without Full Access | Guideline 4.4.1 | Typing works without it; only dictation needs it |
 | Sharing data with third-party AI | Guideline 5.1.2 | Consent screen names Google Gemini before first use |
 | Keyboard opening its own app | Not an official keyboard feature | Used by other dictation keyboards; if refused, dictation still works by opening the app yourself |
+| Keyboard recording by itself | Apple's guide says keyboards have no microphone access; this uses a web view, as other App Store dictation keyboards have done since November 2026 | A switch turns it off, and the app-records flow still works. If Review objects, ship with the switch off by default (`keyboardMic` in `Models.swift`) |
 | Background audio | Must be user-visible and justified | Only during dictation or the chosen keep-ready time |
 | "Requires an API key" | Reviewers need a way to test | Provide a key in the review notes |
 

@@ -87,13 +87,15 @@ final class LocalMicTests: XCTestCase {
         XCTAssertEqual(Kit.read()?.key, "test-key", "the keyboard can read the key the app shared")
         app.importKeyboardDictations()
         let before = app.history.count
+        // An earlier test may have left the app showing a message; start clean.
+        app.dictation.clearError()
 
         // 1. One tap starts listening right in the keyboard. The app's microphone is never used.
         rig.tapMic()
         XCTAssertTrue(mic.attached)
         XCTAssertEqual(rig.status, "Listening… tap to stop")
         XCTAssertFalse(Bridge.readState().isAlive, "the app was not needed")
-        XCTAssertEqual(app.dictation.phase, .idle, "the app did not start recording")
+        XCTAssertFalse(app.dictation.isBusy, "the app did not start recording")
 
         // 2. A second tap stops, the keyboard asks Gemini itself, and the text is typed.
         try await Task.sleep(nanoseconds: 1_000_000_000)

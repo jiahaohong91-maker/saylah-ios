@@ -12,7 +12,10 @@ that belongs to you. Everything else stays on your iPhone.
 
 ## What SayLah stores on your iPhone
 
-- Your Gemini API key, in the iOS Keychain.
+- Your Gemini API key, in the iOS Keychain. While "Record inside the
+  keyboard" is on, a copy is also kept in the private storage that only
+  SayLah and its keyboard can open, so the keyboard can reach Gemini. That
+  copy is left out of backups and is removed when you switch the setting off.
 - Your dictation history (the text, not the audio).
 - Your practice recordings and the sentences they belong to.
 - The words you teach it, your settings and the optional "About you" note.
@@ -41,16 +44,19 @@ and no tracking.
 
 ## The keyboard and "Allow Full Access"
 
-The SayLah keyboard needs Full Access only so that it can talk to the SayLah
-app on your iPhone to start and stop dictation. The keyboard does not record
-what you type, does not store it and does not send it anywhere. Typing works
+The SayLah keyboard needs Full Access for dictation only: to record after
+you tap its microphone button, to send that recording to Gemini, and to pass
+messages to the SayLah app on your iPhone. The keyboard does not record what
+you type, does not store it and does not send it anywhere. Typing works
 without Full Access.
 
 ## Microphone
 
-SayLah uses the microphone only after you tap a microphone button. If you
-turn on "Keep the microphone ready", iOS shows its orange microphone indicator
-during that time; nothing is recorded or sent until you tap the microphone.
+SayLah uses the microphone only after you tap a microphone button, in the
+app or on the keyboard. A recording made on the keyboard stops by itself if
+the keyboard is dismissed. If you record through the app and turn on "Keep
+the microphone ready", iOS shows its orange microphone indicator during that
+time; nothing is recorded or sent until you tap the microphone.
 
 ## Saving to a folder
 

@@ -6,10 +6,11 @@ Gemini API key. There is no server: everything else stays on the phone.
 
 > **Status: builds and passes its tests on GitHub's cloud Macs; not yet run
 > on a real iPhone.** The full test compiles everything with Xcode and runs
-> it in the iPhone simulator (see "What is tested" below). Three things can only be
+> it in the iPhone simulator (see "What is tested" below). Four things can only be
 > proven on a real iPhone with your own Gemini key: the real microphone, real
-> Gemini replies, and the keyboard running inside other apps. The TestFlight
-> upload has not run yet, because it needs your Apple account.
+> Gemini replies, the keyboard running inside other apps, and recording
+> inside the keyboard without opening the app. The TestFlight upload has not
+> run yet, because it needs your Apple account.
 
 ## What is in here
 
@@ -17,7 +18,7 @@ Gemini API key. There is no server: everything else stays on the phone.
 |---|---|
 | `Packages/SayLahCore` | The engine: Gemini requests, the instructions sent to Gemini, accuracy scoring, storage. Has unit tests. |
 | `App` | The iPhone app: setup, recording, voice training, accuracy check, history, My words, settings. |
-| `Keyboard` | The keyboard: English typing, basic Chinese (pinyin) typing, and the microphone bar. |
+| `Keyboard` | The keyboard: English typing, basic Chinese (pinyin) typing, the microphone bar, and recording inside the keyboard. |
 | `Shared` | How the app and keyboard talk to each other. |
 | `Tests` | Tests that run inside the app: the keyboard's keys, Chinese typing, and the keyboard-to-app hand-off. |
 | `UITests` | Walk-throughs of the app in the iPhone simulator, including whole dictations. |
@@ -28,16 +29,28 @@ Gemini API key. There is no server: everything else stays on the phone.
 
 ## How dictation works on iPhone
 
-iOS does not let a keyboard use the microphone. So:
+1. You tap the mic on the SayLah keyboard. It starts listening right there;
+   you stay in the app you are typing in.
+2. You tap the red button. The keyboard sends the recording to Gemini and
+   types the reply. It is also copied, so you can paste if needed.
+3. The dictation is added to the app's History the next time you open SayLah.
 
-1. You tap the mic on the SayLah keyboard.
-2. The first time, the SayLah app opens and starts listening. You can speak
-   there and tap Done, or go straight back to your app (tap the small
-   "back" arrow at the top left) and tap stop on the keyboard.
-3. The app sends the recording to Gemini and hands the text to the keyboard,
-   which types it. It is also copied, so you can paste if needed.
-4. If "Keep the microphone ready" is on (default 3 minutes), the next mic tap
-   works without opening the app.
+Apple does not officially let a keyboard use the microphone. SayLah records
+through a hidden web view inside the keyboard, the method other dictation
+keyboards on the App Store adopted in November 2026. It is not a documented
+feature, so a future iOS update or App Review could stop it. It has not been
+tried on a real iPhone yet.
+
+When it cannot be used (the "Record inside the keyboard" setting is off,
+microphone permission is missing, or recording fails), the keyboard falls
+back to the older way: the mic opens the SayLah app, which records. You go
+back to your app with the small "back" arrow at the top left, and with "Keep
+the microphone ready" on (default 3 minutes) the next mic tap works without
+opening the app.
+
+For the keyboard to call Gemini by itself, the app shares the Gemini key,
+your settings, your words and a few voice samples with it through storage
+only the two of them can open (see `Shared/Kit.swift`).
 
 ## What is tested
 
@@ -50,14 +63,18 @@ over on a private repository. Run it before every TestFlight upload.
 |---|---|
 | Engine unit tests (19) | Request building, reply parsing, model fallback, scoring, storage |
 | Keyboard tests (12) | English typing, capitals, auto-correction and suggestions, your own words, numbers and symbols, Chinese pinyin including whole sentences, key sizes on four screen widths, dictation status and Undo |
-| Hand-off test | The keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
+| Recording inside the keyboard (4) | One tap listens in the keyboard, a second tap sends it and types the text, Undo, the dictation reaches History; the microphone stops when the keyboard is dismissed; the fall-back when recording is refused; nothing is set up when the setting is off |
+| Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
 | Simulator walk-throughs (4) | First-run setup, every tab, dictating, fixing a word, practice recordings, the accuracy check, opening by the keyboard's link |
 | Release build check | The App Store build compiles, the keyboard is embedded, and the settings Apple checks are present |
 
 The simulator has no microphone and the tests must not use anyone's Gemini
 key, so these tests use a generated tone and a canned Gemini reply. That
-stand-in code is left out of the App Store build. Screenshots from each run
-are saved to the `ci-screenshots` branch.
+stand-in code is left out of the App Store build. The recorder that works
+inside the keyboard is also replaced by a stand-in here, so everything around
+it is tested but the recording itself is not: only a real iPhone can show
+whether iOS lets it record. Screenshots from each run are saved to the
+`ci-screenshots` branch.
 
 ## Testing real Singaporean speech
 
@@ -221,8 +238,12 @@ is what SayLah's keyboard does and does not do.
 
 - iOS does not tell a keyboard which app it is in, so the writing style
   (Chat / Work / As said) is a button on the keyboard rather than automatic.
-- After the app opens to start the microphone, going back to your app is a
-  manual tap. iOS offers no approved way to do it for you.
+- Recording inside the keyboard is limited to 2 minutes a time and sends
+  fewer voice samples than the app does, because iOS gives a keyboard far less
+  memory than an app.
+- On the fall-back path, after the app opens to start the microphone, going
+  back to your app is a manual tap. iOS offers no approved way to do it for
+  you.
 - "Hey Siri, dictate with SayLah" starts a dictation. Handing your words on to
   Siri to carry out is not possible.
 - Saving into Google Drive depends on Google's Files integration, which often
@@ -232,3 +253,7 @@ is what SayLah's keyboard does and does not do.
 
 Chinese word list derived from jieba (MIT) with pinyin from pypinyin (MIT).
 See `Tools/build_pinyin_db.py`.
+
+Recording inside the keyboard (`Keyboard/WebAudioCapture.swift`) is adapted
+from ios-keyboard-dictation by Stephan Cilliers (MIT),
+https://github.com/stephancill/ios-keyboard-dictation.

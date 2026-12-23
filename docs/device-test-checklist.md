@@ -39,7 +39,16 @@ iPhone, and note what happened for any that fail.
 - [ ] 中 switches to pinyin; typing "nihao" offers 你好; space picks the first choice
 - [ ] Typing "jintiantianqihenhao" offers 今天天气很好 as the first choice
 - [ ] Without Full Access, typing still works and the mic explains what to turn on
-- [ ] With Full Access, the mic opens SayLah and it starts listening
+- [ ] With Full Access, the mic starts listening right in the keyboard, without leaving WhatsApp
+- [ ] The first time, if it says SayLah may not use the microphone, opening SayLah once and allowing it fixes that
+- [ ] Tapping the red button types the text, and "Undo" appears
+- [ ] Dismissing the keyboard while it listens turns the orange microphone dot off within a few seconds
+- [ ] The dictation shows in the app's History the next time you open SayLah
+- [ ] A 90-second dictation still comes back (the keyboard has little memory)
+- [ ] Typing stays smooth after several dictations, and the keyboard does not disappear by itself
+
+With Settings > Keyboard > "Record inside the keyboard" switched off:
+- [ ] The mic opens SayLah and it starts listening
 - [ ] After "Done", going back to WhatsApp types the text by itself
 - [ ] Going back to WhatsApp while still listening, then tapping stop on the keyboard, types the text
 - [ ] Within the keep-ready time, the mic works again without opening SayLah
