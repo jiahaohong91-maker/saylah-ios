@@ -84,6 +84,20 @@ spellings people use. Gemini is given the list with every dictation, and the
 accuracy check counts every spelling of a word as the same word. A person's
 own My words always win over this list.
 
+## Which Gemini model
+
+The app starts on `gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite` as the
+backup. On a free key Google allows the Flash-Lite models far more requests a
+day than Gemini 3.8 Flash or 3.6 Flash (reported in December 2026 as about 500
+a day against about 20; your own figures are on AI Studio's rate-limit page).
+
+The price is accuracy. In the accent test of 23 December 2026, Gemini 3.8
+Flash got real Singaporean read speech right apart from two unusual names,
+while Flash-Lite misheard more ("Strata Titles Board" became "strata title
+bowl"). Anyone who dictates little, or has billing turned on for their key,
+can pick Gemini 3.8 Flash under Settings > Main model after tapping "Load
+models from my key".
+
 ## What you need to do
 
 ### 1. Let the code be built and tested (done)

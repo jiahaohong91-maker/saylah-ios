@@ -71,7 +71,7 @@ struct SettingsView: View {
                         Text("Model's own default").tag("default")
                     }
                 } footer: {
-                    Text("The backup model is used automatically when the main one is busy or over its free limit.")
+                    Text("The backup model is used automatically when the main one is busy or over its free limit. Flash-Lite models allow the most free requests a day. The larger Flash models are more accurate but allow far fewer.")
                 }
 
                 Section {

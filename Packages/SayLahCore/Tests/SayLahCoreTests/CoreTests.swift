@@ -280,7 +280,8 @@ final class RulesAndStoreTests: XCTestCase {
         let s = try JSONDecoder().decode(AppSettings.self, from: json)
         XCTAssertEqual(s.tidy, .condense)
         XCTAssertEqual(s.sampleCount, 8)
-        XCTAssertEqual(s.model, "gemini-3.8-flash")
+        XCTAssertEqual(s.model, "gemini-3.5-flash-lite")
+        XCTAssertEqual(s.backupModel, "gemini-3.1-flash-lite")
     }
 
     func testStorePersistsEverything() throws {

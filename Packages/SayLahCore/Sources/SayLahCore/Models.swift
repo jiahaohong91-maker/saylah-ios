@@ -110,8 +110,10 @@ public struct VoiceSample: Codable, Identifiable, Equatable, Sendable {
 /// Everything the user can change. Every field has a default and decoding
 /// tolerates missing keys, so settings saved by an older version still load.
 public struct AppSettings: Codable, Equatable, Sendable {
-    public var model = "gemini-3.8-flash"
-    public var backupModel = "gemini-3.6-flash"
+    // Flash-Lite by default: on a free key Google allows it far more requests
+    // a day than the larger Flash models, which matters for all-day dictation.
+    public var model = "gemini-3.5-flash-lite"
+    public var backupModel = "gemini-3.1-flash-lite"
     public var thinking = "low"
     public var tidy: TidyLevel = .clean
     public var condenseMinWords = 60

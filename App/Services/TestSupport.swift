@@ -32,6 +32,8 @@ struct FakeGeminiTransport: HTTPTransport {
         let body: [String: Any]
         if address.contains("/models?") {
             body = ["models": [
+                ["name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]],
+                ["name": "models/gemini-3.1-flash-lite", "supportedGenerationMethods": ["generateContent"]],
                 ["name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]],
                 ["name": "models/gemini-3.6-flash", "supportedGenerationMethods": ["generateContent"]]
             ]]
