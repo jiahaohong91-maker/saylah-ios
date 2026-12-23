@@ -21,6 +21,7 @@ struct Clip: Decodable {
 
 struct Outcome {
     var clip: Clip
+    var model = ""
     var heard = ""
     var tidied = ""
     var errors = 0
@@ -29,8 +30,13 @@ struct Outcome {
     var problem = ""
 }
 
+/// Writes a line straight away, so the log shows progress while the test runs.
+func say(_ line: String) {
+    FileHandle.standardOutput.write(Data((line + "\n").utf8))
+}
+
 func stop(_ message: String) -> Never {
-    print(message)
+    say(message)
     exit(1)
 }
 
@@ -60,19 +66,31 @@ guard !apiKey.isEmpty else { stop("GEMINI_API_KEY is not set.") }
 
 let defaults = AppSettings()
 let chosen = (environment["SAYLAH_MODEL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-let models = chosen.isEmpty ? [defaults.model, defaults.backupModel] : [chosen]
+// One model, or several separated by commas: the next one is used when the
+// one before is over its limit, busy or unknown.
+let named = chosen.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+let models = named.isEmpty ? [defaults.model, defaults.backupModel] : named
 
 guard let manifest = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
-      let clips = try? JSONDecoder().decode([Clip].self, from: manifest), !clips.isEmpty else {
+      let listed = try? JSONDecoder().decode([Clip].self, from: manifest), !listed.isEmpty else {
     stop("No manifest.json with clips found in \(folder.path).")
 }
+// The Singlish sentences go first: a free key allows few requests a day, and
+// these are the ones that test the word list.
+let clips = listed.filter { !($0.expect ?? []).isEmpty } + listed.filter { ($0.expect ?? []).isEmpty }
 
 let client = GeminiClient()
 var outcomes: [Outcome] = []
-print("Testing \(clips.count) recordings with \(models.joined(separator: ", then ")).\n")
+say("Testing \(clips.count) recordings with \(models.joined(separator: ", then ")).\n")
+var dailyLimitReached = false
 
 for (index, clip) in clips.enumerated() {
     var outcome = Outcome(clip: clip)
+    if dailyLimitReached {
+        outcome.problem = "Not tried: the free daily limit was already used up."
+        outcomes.append(outcome)
+        continue
+    }
     do {
         let audio = try Data(contentsOf: folder.appendingPathComponent(clip.file))
         var options = Prompt.Options()
@@ -91,7 +109,7 @@ for (index, clip) in clips.enumerated() {
                 attempt += 1
                 if error.kind == .quota && !error.daily && attempt < 4 {
                     let wait = min(70, max(error.retryAfterSec, 20))
-                    print("  (Gemini asked to slow down; waiting \(wait) s)")
+                    say("  (Gemini asked to slow down; waiting \(wait) s)")
                     try await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
                 } else if (error.kind == .busy || error.kind == .timeout) && attempt < 3 {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
@@ -102,6 +120,7 @@ for (index, clip) in clips.enumerated() {
         }
         if let r = result {
             outcome.heard = r.transcript
+            outcome.model = r.model
             outcome.tidied = r.finalText
             let score = Score.errorRate(reference: clip.text, hypothesis: r.transcript)
             outcome.errors = score.errors
@@ -109,25 +128,35 @@ for (index, clip) in clips.enumerated() {
             let got = tokens(r.transcript)
             outcome.missing = (clip.expect ?? []).filter { !contains(got, tokens($0)) }
         }
+    } catch let error as GeminiError {
+        outcome.problem = error.localizedDescription
+        let detail = String(error.detail.replacingOccurrences(of: "\n", with: " ").prefix(240))
+        if !detail.isEmpty { outcome.problem += " [Google said: \(detail)]" }
+        if error.kind == .quota && error.daily { dailyLimitReached = true }
     } catch {
         outcome.problem = error.localizedDescription
     }
     outcomes.append(outcome)
 
-    print("[\(index + 1)/\(clips.count)] \(clip.source) · \(clip.file)")
-    print("  said:   \(clip.text)")
+    say("[\(index + 1)/\(clips.count)] \(clip.source) · \(clip.file)")
+    say("  said:   \(clip.text)")
     if outcome.problem.isEmpty {
-        print("  heard:  \(outcome.heard)")
-        if outcome.tidied != outcome.heard { print("  typed:  \(outcome.tidied.replacingOccurrences(of: "\n", with: " / "))") }
-        print("  wrong:  \(outcome.errors) of \(outcome.tokens) words (\(percent(outcome.errors, outcome.tokens)))")
+        say("  heard:  \(outcome.heard)")
+        if outcome.tidied != outcome.heard { say("  typed:  \(outcome.tidied.replacingOccurrences(of: "\n", with: " / "))") }
+        say("  wrong:  \(outcome.errors) of \(outcome.tokens) words (\(percent(outcome.errors, outcome.tokens))) · answered by \(outcome.model)")
         if !(clip.expect ?? []).isEmpty {
-            print(outcome.missing.isEmpty ? "  Singlish words: all recognised" : "  Singlish words missed: \(outcome.missing.joined(separator: ", "))")
+            say(outcome.missing.isEmpty ? "  Singlish words: all recognised" : "  Singlish words missed: \(outcome.missing.joined(separator: ", "))")
         }
     } else {
-        print("  FAILED: \(outcome.problem)")
+        say("  FAILED: \(outcome.problem)")
     }
-    print("")
-    try? await Task.sleep(nanoseconds: 4_500_000_000)
+    say("")
+    if dailyLimitReached {
+        say("The free daily limit for \(models.joined(separator: " and ")) is used up, so the remaining recordings are skipped. It resets at midnight Pacific time (3 to 4 pm in Singapore).\n")
+        continue
+    }
+    // A free key allows about five requests a minute.
+    try? await Task.sleep(nanoseconds: 13_000_000_000)
 }
 
 let done = outcomes.filter { $0.problem.isEmpty }
@@ -154,7 +183,7 @@ let failed = outcomes.filter { !$0.problem.isEmpty }
 if !failed.isEmpty {
     summary += "\nNot transcribed: " + failed.map { "\($0.clip.file) (\($0.problem))" }.joined(separator: "; ") + "\n"
 }
-print(summary)
+say(summary)
 if let path = environment["GITHUB_STEP_SUMMARY"], let handle = FileHandle(forWritingAtPath: path) {
     handle.seekToEndOfFile()
     handle.write(Data(summary.utf8))
