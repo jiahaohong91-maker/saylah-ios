@@ -1,0 +1,26 @@
+name: Engine tests
+
+# Runs on every push, on a Linux machine: the unit tests for the shared engine
+# (Gemini requests, reply parsing, scoring, the Singlish word list, storage).
+# Quick and cheap. The full Mac test is "Build and test", started by hand.
+on:
+  push:
+    branches-ignore: [ci-screenshots]
+  workflow_dispatch:
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine unit tests
+        run: |
+          swift --version
+          set -o pipefail
+          swift test --package-path Packages/SayLahCore 2>&1 | tail -80

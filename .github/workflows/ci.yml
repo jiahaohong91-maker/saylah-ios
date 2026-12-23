@@ -1,0 +1,118 @@
+name: Build and test
+
+# The full test on one of GitHub's cloud Macs. Started by hand (Actions tab >
+# Build and test > Run workflow), because Mac minutes count ten times over on
+# a private repository. Run it before every TestFlight upload.
+#   1. unit tests for the shared engine
+#   2. the app and keyboard tested in the iPhone simulator, with screenshots
+#      saved to the ci-screenshots branch
+#   3. a release build of the app and keyboard, whose contents are checked
+# Ordinary pushes only run the quick engine tests on Linux (engine.yml).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tool versions
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Engine unit tests
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/SayLahCore 2>&1 | tee engine-tests.log
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Choose an iPhone simulator
+        run: |
+          xcrun simctl list devices available | grep -E "iPhone" | head -20
+          SIM=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; ids=[x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')]; print(ids[0] if ids else '')")
+          test -n "$SIM"
+          echo "SIM=$SIM" >> "$GITHUB_ENV"
+      - name: Build app, keyboard and tests
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project SayLah.xcodeproj -scheme SayLah \
+            -destination "id=$SIM" -configuration Debug \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "(error|\*\* )" || true
+          grep -q "\*\* TEST BUILD SUCCEEDED \*\*" build.log
+      - name: Show build errors and warnings
+        if: always()
+        run: |
+          grep -n -E "error:|fatal error|ld: |Undefined symbol" -A3 build.log | head -300 || true
+          echo "--- warnings in our code"
+          grep -E "warning:" build.log | grep -v "/build/" | sed -E "s#$PWD/##" | sort | uniq -c | sort -rn | head -80 || true
+      - name: Tests in the simulator
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project SayLah.xcodeproj -scheme SayLah \
+            -destination "id=$SIM" -derivedDataPath build \
+            -resultBundlePath results.xcresult 2>&1 | tee uitest.log | grep -E "(Test Case|Test Suite '.*' (passed|failed)|NOTE:|error:|\*\* )" || true
+          grep -q "\*\* TEST EXECUTE SUCCEEDED \*\*" uitest.log
+      - name: Show test failures
+        if: failure()
+        run: |
+          grep -n -E "error:|XCTAssert|failed|timed out|Assertion" uitest.log | head -200 || true
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p raw shots
+          xcrun xcresulttool export attachments --path results.xcresult --output-path raw || true
+          python3 Tools/collect_screenshots.py raw shots || true
+          ls -la shots | head -100
+      - name: Publish screenshots to the ci-screenshots branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd shots
+          test -n "$(ls -A . 2>/dev/null)" || exit 0
+          git init -q
+          git checkout -q -b ci-screenshots
+          git add -A
+          git -c user.name="saylah-ci" -c user.email="saylah-ci@users.noreply.github.com" \
+            commit -q -m "Screenshots from build ${GITHUB_RUN_NUMBER} of ${GITHUB_REF_NAME}"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
+      - name: Release build of the app and keyboard (unsigned)
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project SayLah.xcodeproj -scheme SayLah -configuration Release \
+            -destination "generic/platform=iOS" -derivedDataPath build-release \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee release.log | grep -E "(error|\*\* )" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" release.log
+      - name: Show release build errors and warnings
+        if: ${{ !cancelled() }}
+        run: |
+          grep -n -E "error:|fatal error|ld: |Undefined symbol" -A3 release.log | head -200 || true
+          echo "--- warnings in our code"
+          grep -E "warning:" release.log | grep -v "/build-release/" | sed -E "s#$PWD/##" | sort | uniq -c | sort -rn | head -80 || true
+      - name: Check what is inside the release app
+        if: ${{ !cancelled() }}
+        run: python3 Tools/check_app_bundle.py build-release/Build/Products/Release-iphoneos/SayLah.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-logs
+          path: |
+            build.log
+            uitest.log
+            release.log
+            results.xcresult

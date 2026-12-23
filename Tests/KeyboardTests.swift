@@ -1,0 +1,359 @@
+import UIKit
+import XCTest
+
+/// Presses the real keyboard's keys and checks what lands in the text field.
+@MainActor
+final class KeyboardTypingTests: XCTestCase {
+    func testEnglishTyping() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.type("hi")
+        XCTAssertEqual(rig.field.text, "Hi", "a new message starts with a capital letter")
+        rig.tap(.space)
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Hi. ", "two spaces type a full stop")
+        rig.type("ok")
+        XCTAssertEqual(rig.field.text, "Hi. Ok", "a new sentence starts with a capital letter")
+        rig.tap(.backspace)
+        XCTAssertEqual(rig.field.text, "Hi. O")
+        rig.tap(.enter)
+        rig.type("a")
+        XCTAssertEqual(rig.field.text, "Hi. O\nA", "a new line starts with a capital letter")
+    }
+
+    func testCapsLockNumbersAndSymbols() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.type("a")
+        rig.tap(.shift)
+        rig.tap(.shift)
+        rig.type("bc")
+        XCTAssertEqual(rig.field.text, "ABC", "two quick taps on shift lock capitals")
+        rig.tap(.shift)
+        rig.type("d")
+        XCTAssertEqual(rig.field.text, "ABCd", "one more tap turns capitals off")
+        rig.tap(.numbers)
+        rig.type("12")
+        rig.tap(.symbols)
+        rig.type("#")
+        rig.tap(.numbers)
+        rig.type("?")
+        XCTAssertEqual(rig.field.text, "ABCd12#?")
+        rig.tap(.space)
+        XCTAssertTrue(rig.has(.char("q")), "space goes back to the letters")
+    }
+
+    func testNoCapitalsWhereTheFieldSaysSo() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.field.autocapitalizationType = .none
+        rig.keyboard.textDidChange(nil)
+        rig.type("hi")
+        XCTAssertEqual(rig.field.text, "hi")
+    }
+
+    func testChineseTyping() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.tap(.language)
+        rig.type("nihao")
+        XCTAssertEqual(rig.field.text, "", "letters wait until a word is chosen")
+        XCTAssertEqual(rig.keyboard.composingLabel.text, "nihao")
+        XCTAssertEqual(rig.candidates.first, "你好")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "你好", "space takes the first choice")
+
+        rig.type("womenxiawu")
+        XCTAssertEqual(rig.candidates.first, "我们下午", "the first choice writes out the whole run of letters")
+        rig.tapCandidate("我们")
+        XCTAssertEqual(rig.keyboard.composingLabel.text, "xiawu", "after picking one word, the rest waits for the next choice")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "你好我们下午")
+
+        rig.type("jintiantianqihenhao")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "你好我们下午今天天气很好", "space takes a whole sentence in one go")
+        for _ in 0..<6 { rig.tap(.backspace) }
+        XCTAssertEqual(rig.field.text, "你好我们下午")
+
+        rig.type("baobei")
+        rig.tapCandidate("宝贝")
+        rig.type("ok")
+        rig.tap(.enter)
+        XCTAssertEqual(rig.field.text, "你好我们下午宝贝ok", "return keeps the letters as typed")
+
+        rig.type("ni")
+        rig.tap(.backspace)
+        XCTAssertEqual(rig.keyboard.composingLabel.text, "n", "delete removes a waiting letter first")
+        rig.tap(.backspace)
+        rig.tap(.backspace)
+        XCTAssertEqual(rig.field.text, "你好我们下午宝贝o")
+
+        rig.tap(.numbers)
+        rig.type("。")
+        XCTAssertEqual(rig.field.text, "你好我们下午宝贝o。")
+
+        rig.tap(.language)
+        XCTAssertTrue(rig.has(.char("q")))
+        rig.type("x")
+        XCTAssertEqual(rig.field.text, "你好我们下午宝贝o。x", "back in English, letters type straight away")
+    }
+
+    func testChineseDictionary() throws {
+        let engine = try XCTUnwrap(PinyinEngine(), "the dictionary is bundled with the keyboard")
+        func first(_ letters: String) -> String? { engine.candidates(for: letters).first?.word }
+        XCTAssertEqual(first("nihao"), "你好")
+        XCTAssertEqual(first("zhongguo"), "中国")
+        XCTAssertEqual(first("xiexie"), "谢谢")
+        XCTAssertEqual(first("mingtian"), "明天")
+        XCTAssertEqual(first("laoban"), "老板")
+        XCTAssertEqual(first("baobei"), "宝贝")
+        XCTAssertEqual(engine.candidates(for: "womenxiawu").first, PinyinEngine.Candidate(word: "我们下午", consumed: 10))
+        XCTAssertTrue(engine.candidates(for: "womenxiawu").contains(PinyinEngine.Candidate(word: "我们", consumed: 5)), "single words can still be picked")
+        XCTAssertEqual(engine.sentence(for: "jintiantianqihenhao")?.candidate.word, "今天天气很好")
+        XCTAssertEqual(engine.sentence(for: "zhegekehuhenzhongyao")?.candidate.word, "这个客户很重要")
+        XCTAssertEqual(engine.sentence(for: "meiwenti")?.candidate.word, "没问题")
+        XCTAssertEqual(engine.sentence(for: "womenxiaw")?.candidate.consumed, 8, "letters that are not yet a syllable are left for later")
+        XCTAssertNil(engine.sentence(for: "zh"))
+        engine.learn("nihao", "拟好")
+        XCTAssertEqual(first("nihao"), "拟好", "a word the user picked is offered first next time")
+        XCTAssertTrue(engine.candidates(for: "").isEmpty)
+        XCTAssertTrue(engine.candidates(for: "qqqqzzzzvvvv").count <= 60, "nonsense letters are handled")
+        let started = Date()
+        for _ in 0..<50 { _ = engine.candidates(for: "zhonghuarenmingongheguo") }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0, "50 lookups of a long word take well under a keystroke each")
+    }
+
+    func testEnglishAutocorrectAndSuggestions() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.type("recieve")
+        XCTAssertEqual(rig.field.text, "Recieve")
+        XCTAssertEqual(rig.candidates.first, "\u{201C}Recieve\u{201D}", "the bar offers to keep the word as typed, got \(rig.candidates)")
+        XCTAssertTrue(rig.candidates.contains("Receive"), "and shows the correction, got \(rig.candidates)")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Receive ", "a misspelt word is fixed on space")
+        rig.tap(.backspace)
+        XCTAssertEqual(rig.field.text, "Recieve", "delete straight afterwards puts back what was typed")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Recieve ", "and the word is left alone this time")
+
+        rig.type("dont")
+        rig.tap(.space)
+        rig.type("i")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Recieve don't I ")
+
+        rig.type("can")
+        rig.tap(.space)
+        rig.type("lah")
+        rig.tap(.numbers)
+        rig.type(",")
+        XCTAssertEqual(rig.field.text, "Recieve don't I can lah,", "Singlish words are never corrected")
+        rig.tap(.letters)
+
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        rig.type("definately")
+        rig.tapCandidate("\u{201C}Definately\u{201D}")
+        rig.type("definately")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Definately definately ", "choosing the quoted word teaches the keyboard to keep it")
+    }
+
+    func testOwnWordsAndSwitches() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        var config = Bridge.Config()
+        config.words = ["Devi", "Pai Seh"]
+        Bridge.writeConfig(config)
+        rig.keyboard.loadConfig()
+        rig.field.text = "Ask "
+        rig.keyboard.textDidChange(nil)
+        rig.type("de")
+        XCTAssertEqual(rig.candidates.first, "Devi", "the user's own words are offered first")
+        rig.tapCandidate("Devi")
+        XCTAssertEqual(rig.field.text, "Ask Devi ")
+        rig.type("devi")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Ask Devi devi ", "and never corrected to a dictionary word")
+
+        config.autocorrect = false
+        Bridge.writeConfig(config)
+        rig.keyboard.loadConfig()
+        rig.type("recieve")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Ask Devi devi recieve ", "auto-correction can be switched off")
+
+        // A field that asks not to be corrected (a user name, a code) is respected.
+        config.autocorrect = true
+        Bridge.writeConfig(config)
+        rig.keyboard.loadConfig()
+        rig.field.autocorrectionType = .no
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        rig.type("recieve")
+        XCTAssertTrue(rig.candidates.isEmpty)
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Recieve ")
+    }
+
+    /// Typing with two thumbs: the second key is already down when the first is released.
+    func testKeysSurviveWhileShiftChanges() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        let secondKey = rig.keys.first { $0.key == .char("i") }
+        rig.type("h")
+        secondKey?.sendActions(for: .touchUpInside)
+        XCTAssertEqual(rig.field.text, "Hi", "the key under the second thumb still types after shift turns itself off")
+        XCTAssertNotNil(secondKey?.superview, "keys are not thrown away when shift changes")
+    }
+
+    func testWritingStyleButton() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        XCTAssertEqual(rig.keyboard.styleButton.title(for: .normal), "As said")
+        rig.keyboard.styleButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(rig.keyboard.styleButton.title(for: .normal), "Chat")
+        rig.keyboard.styleButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(rig.keyboard.styleButton.title(for: .normal), "Work")
+        XCTAssertEqual(rig.keyboard.defaults.string(forKey: "style"), "work", "the choice is remembered")
+    }
+
+    /// The keyboard's side of a dictation, with the app's messages written by hand.
+    func testDictationStatusTypingAndUndo() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.field.text = "Hi "
+        let now = Date().timeIntervalSince1970
+
+        rig.keyboard.fullAccessOverride = false
+        rig.tapMic()
+        XCTAssertTrue(rig.status.contains("Allow Full Access"), "without Full Access it says what to turn on, got: \(rig.status)")
+        rig.keyboard.fullAccessOverride = true
+
+        var config = Bridge.Config()
+        config.ready = true
+        config.hasKey = false
+        Bridge.writeConfig(config)
+        rig.tapMic()
+        XCTAssertTrue(rig.status.contains("Gemini key"), "without a key it says so, got: \(rig.status)")
+
+        config.hasKey = true
+        config.defaultStyle = "work"
+        Bridge.writeConfig(config)
+        var state = Bridge.State()
+        state.micReady = true
+        state.heartbeat = now + 60
+        Bridge.writeState(state)
+        rig.tapMic()
+        XCTAssertEqual(rig.status, "Starting…")
+        XCTAssertEqual(rig.keyboard.styleButton.title(for: .normal), "Work", "the app's default style is used until one is picked")
+
+        state.phase = .listening
+        Bridge.writeState(state)
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.status, "Listening… tap to stop")
+        XCTAssertEqual(rig.keyboard.micButton.accessibilityLabel, "Stop dictation")
+
+        state.phase = .transcribing
+        Bridge.writeState(state)
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.status, "Writing…")
+
+        Bridge.writeResult(Bridge.Result(id: "first", text: "see you at 3. ", at: now))
+        state.phase = .idle
+        Bridge.writeState(state)
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.field.text, "Hi see you at 3. ", "the finished text is typed")
+        XCTAssertEqual(rig.status, "Typed")
+        XCTAssertFalse(rig.keyboard.undoButton.isHidden)
+        rig.keyboard.poll()
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.field.text, "Hi see you at 3. ", "and typed only once")
+
+        rig.keyboard.undoButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(rig.field.text, "Hi ", "Undo removes exactly what was typed")
+        XCTAssertEqual(rig.status, "Mic ready")
+
+        Bridge.writeResult(Bridge.Result(id: "stale", text: "old text", at: now - 600))
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.field.text, "Hi ", "an old result is never typed")
+
+        state.phase = .error
+        state.message = "Too short. Speak, then tap stop."
+        Bridge.writeState(state)
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.status, "Too short. Speak, then tap stop.")
+
+        Bridge.writeState(Bridge.State())
+        rig.keyboard.poll()
+        XCTAssertEqual(rig.status, "Tap the mic to dictate", "when the app is not running the keyboard says how to start")
+    }
+
+    /// Every key is on screen and big enough to hit, on small and large iPhones.
+    func testKeysFitOnEveryScreenWidth() {
+        for width in [CGFloat(320), 375, 393, 440] {
+            let rig = KeyboardRig(width: width)
+            defer { rig.close() }
+            for page in ["letters", "numbers", "symbols", "chinese"] {
+                switch page {
+                case "numbers": rig.tap(.numbers)
+                case "symbols": rig.tap(.symbols)
+                case "chinese":
+                    rig.tap(.letters)
+                    rig.tap(.language)
+                default: break
+                }
+                rig.layout()
+                let bounds = rig.keyboard.view.bounds.insetBy(dx: -0.5, dy: -0.5)
+                let keys = rig.keys
+                XCTAssertGreaterThanOrEqual(keys.count, 30, "\(page) page at \(width)")
+                for key in keys {
+                    let frame = key.convert(key.bounds, to: rig.keyboard.view)
+                    XCTAssertTrue(bounds.contains(frame), "\(key.key) is off screen on the \(page) page at width \(width): \(frame)")
+                    XCTAssertGreaterThanOrEqual(frame.width, 22, "\(key.key) is too narrow on the \(page) page at width \(width)")
+                    XCTAssertGreaterThanOrEqual(frame.height, 36, "\(key.key) is too short on the \(page) page at width \(width)")
+                }
+            }
+        }
+    }
+
+    func testPictures() {
+        let light = KeyboardRig()
+        keep(light.picture(), named: "keyboard-1-letters")
+        var state = Bridge.State()
+        state.micReady = true
+        state.heartbeat = Date().timeIntervalSince1970 + 60
+        state.phase = .listening
+        Bridge.writeState(state)
+        light.keyboard.poll()
+        keep(light.picture(), named: "keyboard-2-listening")
+        Bridge.writeState(Bridge.State())
+        light.keyboard.poll()
+        light.tap(.numbers)
+        keep(light.picture(), named: "keyboard-3-numbers")
+        light.tap(.symbols)
+        keep(light.picture(), named: "keyboard-4-symbols")
+        light.tap(.letters)
+        light.tap(.language)
+        light.type("nihao")
+        keep(light.picture(), named: "keyboard-5-chinese")
+        light.close()
+
+        let typing = KeyboardRig()
+        typing.field.text = "I will "
+        typing.keyboard.textDidChange(nil)
+        typing.type("recieve")
+        keep(typing.picture(), named: "keyboard-8-suggestions")
+        typing.close()
+
+        let dark = KeyboardRig(dark: true)
+        keep(dark.picture(), named: "keyboard-6-dark")
+        dark.close()
+
+        let small = KeyboardRig(width: 320)
+        keep(small.picture(), named: "keyboard-7-small-phone")
+        small.close()
+    }
+}

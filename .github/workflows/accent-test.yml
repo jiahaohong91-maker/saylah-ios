@@ -1,0 +1,68 @@
+name: Singapore accent test
+
+# Runs real recordings of Singaporean speakers, plus Singlish test sentences,
+# through the same engine the app uses, and reports what Gemini heard.
+#
+# It needs a Gemini API key saved as the repository secret GEMINI_API_KEY
+# (Settings > Secrets and variables > Actions). Without the key it only
+# downloads the recordings and builds the tool, to prove those parts work.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Gemini model to test. Leave empty for the app's default."
+        required: false
+        default: ""
+  push:
+    branches-ignore: [ci-screenshots]
+    paths:
+      - ".github/workflows/accent-test.yml"
+      - "Tools/accent_samples.py"
+      - "Packages/SayLahCore/Sources/AccentCheck/**"
+
+concurrency:
+  group: accent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  accent:
+    name: Singapore accent test
+    # A Linux machine is enough here (the engine is plain Swift), and they are
+    # cheaper and easier to get than GitHub's Macs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download recordings of Singaporean speakers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py download "$RUNNER_TEMP/samples"
+      - name: Build the test tool
+        run: |
+          swift --version
+          set -o pipefail
+          swift build --package-path Packages/SayLahCore --product AccentCheck 2>&1 | tail -40
+      - name: Is a Gemini key saved?
+        id: key
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then
+            echo "present=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=no" >> "$GITHUB_OUTPUT"
+            echo "No GEMINI_API_KEY secret is saved, so nothing was sent to Gemini. Add it under Settings > Secrets and variables > Actions, then run this workflow again." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Make Singlish test sentences in a synthetic voice
+        if: steps.key.outputs.present == 'yes'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py synth "$RUNNER_TEMP/samples" || true
+      - name: What Gemini heard
+        if: steps.key.outputs.present == 'yes'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SAYLAH_MODEL: ${{ inputs.model }}
+        run: swift run --package-path Packages/SayLahCore AccentCheck "$RUNNER_TEMP/samples"

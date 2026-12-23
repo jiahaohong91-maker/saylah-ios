@@ -1,0 +1,58 @@
+# Test checklist for a real iPhone
+
+None of these can be checked in the simulator. Tick each off on your own
+iPhone, and note what happened for any that fail.
+
+## Setup
+- [ ] App opens to the welcome screen
+- [ ] Cannot continue until both switches are on
+- [ ] A wrong Gemini key gives a clear message when you dictate
+- [ ] The right key saves, and "Load models from my key" lists models
+
+## Dictating inside the app
+- [ ] First tap on "Start dictating" asks for microphone permission
+- [ ] Level bars move while you speak
+- [ ] Text appears after you tap Stop
+- [ ] Mixed English and Mandarin comes out in both scripts
+- [ ] "Clean up + shorten rambling" shortens a long, repetitive message and keeps the facts
+- [ ] Saying "there are three reasons, number one..." produces a numbered list
+- [ ] "Show my exact words" shows the untidied version
+
+## Voice training
+- [ ] Recording a sentence saves it and moves to the next
+- [ ] Play works
+- [ ] Importing a .txt file adds your sentences
+- [ ] Accuracy check runs to the end and shows two percentages
+
+## Keyboard
+- [ ] SayLah appears under Settings > SayLah > Keyboards
+- [ ] Typing letters, numbers, symbols, shift, caps lock and delete works
+- [ ] Each key shows a bubble and gives a light vibration (needs Full Access)
+- [ ] Typing fast with two thumbs does not drop letters
+- [ ] Typing "recieve" then space gives "receive"; delete straight after puts "recieve" back
+- [ ] "lah", "paiseh", and a name from My words are left alone
+- [ ] Suggestions appear above the keys while typing a word, and tapping one inserts it
+- [ ] Holding the space bar and sliding moves the cursor
+- [ ] Holding delete speeds up
+- [ ] A text replacement from iPhone Settings > General > Keyboard works
+- [ ] In a password field iOS shows its own keyboard instead (expected)
+- [ ] 中 switches to pinyin; typing "nihao" offers 你好; space picks the first choice
+- [ ] Typing "jintiantianqihenhao" offers 今天天气很好 as the first choice
+- [ ] Without Full Access, typing still works and the mic explains what to turn on
+- [ ] With Full Access, the mic opens SayLah and it starts listening
+- [ ] After "Done", going back to WhatsApp types the text by itself
+- [ ] Going back to WhatsApp while still listening, then tapping stop on the keyboard, types the text
+- [ ] Within the keep-ready time, the mic works again without opening SayLah
+- [ ] "Undo" removes the text just typed
+- [ ] Chat / Work / As said changes how the same sentence comes out
+- [ ] It works in WhatsApp, Claude, Grok and Notes
+
+## Things that should not happen
+- [ ] The orange microphone dot does not stay on after the keep-ready time ends
+- [ ] A phone call during dictation does not crash the app
+- [ ] Locking the phone during dictation does not lose the app's history
+
+## Other
+- [ ] "Hey Siri, dictate with SayLah" opens the app listening
+- [ ] Saved files appear in Files > On My iPhone > SayLah
+- [ ] "Delete all my data" returns the app to the welcome screen

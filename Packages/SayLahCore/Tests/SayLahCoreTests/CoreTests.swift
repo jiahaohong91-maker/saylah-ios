@@ -1,0 +1,341 @@
+import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import SayLahCore
+
+final class ScoreTests: XCTestCase {
+    func testTokenizeSplitsChinesePerCharacterAndEnglishPerWord() {
+        XCTAssertEqual(Score.tokenize("这个报价 too 贵了, can't lah!"), ["这", "个", "报", "价", "too", "贵", "了", "can't", "lah"])
+        XCTAssertEqual(Score.tokenize("   "), [])
+    }
+
+    func testErrorRateCountsEdits() {
+        let r = Score.errorRate(reference: "I think three thirty is better", hypothesis: "I think tree thirty is better")
+        XCTAssertEqual(r.errors, 1)
+        XCTAssertEqual(r.refTokens, 6)
+        XCTAssertEqual(Score.suggestCorrections(r.ops), [CheckRow.Fix(heard: "tree", meant: "three")])
+        XCTAssertEqual(Score.errorRate(reference: "Hello, World.", hypothesis: "hello world").errors, 0)
+        XCTAssertEqual(Score.errorRate(reference: "a b c", hypothesis: "a c").errors, 1)
+        XCTAssertEqual(Score.errorRate(reference: "a c", hypothesis: "a b c").errors, 1)
+        XCTAssertEqual(Score.errorRate(reference: "", hypothesis: "").rate, 0)
+        XCTAssertEqual(Score.errorRate(reference: "", hypothesis: "x").rate, 1)
+        let zh = Score.errorRate(reference: "我们下午再谈", hypothesis: "我们下午在谈")
+        XCTAssertEqual(zh.errors, 1)
+        XCTAssertEqual(zh.refTokens, 6)
+    }
+
+    func testSuggestCorrectionsMergesNeighbours() {
+        let r = Score.errorRate(reference: "ask Devi to cook", hypothesis: "ask day vee to cook")
+        XCTAssertEqual(Score.suggestCorrections(r.ops), [CheckRow.Fix(heard: "day vee", meant: "devi")])
+    }
+}
+
+final class SinglishTests: XCTestCase {
+    func testEverySpellingOfAWordCountsAsTheSameWord() {
+        XCTAssertEqual(Score.errorRate(reference: "Pai seh, I forgot lah", hypothesis: "paiseh i forgot la").errors, 0)
+        XCTAssertEqual(Score.errorRate(reference: "Pai Sei ah", hypothesis: "Pai Seh ah").errors, 0)
+        XCTAssertEqual(Score.errorRate(reference: "Wa lao eh, the queue so long", hypothesis: "Wah lau eh the queue so long").errors, 0)
+        XCTAssertEqual(Score.errorRate(reference: "Kor Kor fetch me", hypothesis: "korkor fetch me").errors, 0)
+        XCTAssertEqual(Score.errorRate(reference: "we tabao dinner", hypothesis: "we da bao dinner").errors, 0)
+        XCTAssertEqual(Score.errorRate(reference: "Alamak, I forgot", hypothesis: "Oh no, I forgot").errors, 2, "a different word is still a mistake")
+        XCTAssertEqual(Singlish.normalize(["please", "la", "don't"]), ["please", "lah", "don't"])
+    }
+
+    func testWordListIsConsistent() {
+        var seen: [String: String] = [:]
+        for term in Singlish.terms {
+            for form in [term.spelling] + term.others {
+                let key = form.lowercased().filter { $0.isLetter || $0 == " " }
+                if let other = seen[key] { XCTAssertEqual(other, term.spelling, "\(form) is listed under two words") }
+                seen[key] = term.spelling
+            }
+        }
+        XCTAssertGreaterThan(Singlish.terms.count, 40)
+    }
+
+    func testGeminiIsToldTheWordsAndPracticeSentencesUseThem() {
+        let instruction = Prompt.systemInstruction(Prompt.Options())
+        for word in ["Kor Kor (older brother)", "Alamak", "Pai Seh", "Wa Lao Eh", "lah"] {
+            XCTAssertTrue(instruction.contains(word), "\(word) is in the instructions")
+        }
+        XCTAssertTrue(instruction.contains("use the speaker's spelling"), "a person's own spelling wins")
+        let practice = Sentences.builtIn.joined(separator: " ").lowercased()
+        for word in ["kor kor", "alamak", "pai seh", "wa lao eh", "please lah"] {
+            XCTAssertTrue(practice.contains(word), "\(word) is in a practice sentence")
+        }
+    }
+}
+
+final class PromptTests: XCTestCase {
+    func testInstructionReflectsOptions() {
+        var a = Prompt.Options()
+        a.level = .verbatim
+        a.style = .casual
+        a.chineseScript = .pinyin
+        let ta = Prompt.systemInstruction(a)
+        XCTAssertTrue(ta.contains("identical to the \"transcript\""))
+        XCTAssertTrue(ta.contains("pinyin"))
+        XCTAssertFalse(ta.contains("numbered list"))
+
+        var b = Prompt.Options()
+        b.level = .condense
+        b.style = .work
+        b.workStandardEnglish = true
+        b.condenseMinWords = 80
+        b.profile = "Sales\nmanager"
+        b.corrections = [Correction(heard: "Davy", meant: "Devi", note: "a name"), Correction(meant: "")]
+        let tb = Prompt.systemInstruction(b)
+        XCTAssertTrue(tb.contains("longer than about 80 words"))
+        XCTAssertTrue(tb.contains("tighten lightly"))
+        XCTAssertTrue(tb.contains("standard English"))
+        XCTAssertTrue(tb.contains("\"Devi\" (a name), which has been misheard as \"Davy\""))
+        XCTAssertTrue(tb.contains("Sales manager"))
+
+        var c = Prompt.Options()
+        c.level = .clean
+        let tc = Prompt.systemInstruction(c)
+        XCTAssertTrue(tc.contains("Do NOT shorten"))
+        XCTAssertTrue(tc.contains("numbered list"))
+        XCTAssertTrue(tc.contains("Simplified"))
+        XCTAssertFalse(tc.contains("Do not use digits"))
+        c.numbersAsWords = true
+        XCTAssertTrue(Prompt.systemInstruction(c).contains("Do not use digits"))
+    }
+
+    func testUserPartsPutReferencesFirst() {
+        let p = Prompt.userParts(audioBase64: "TARGET", references: [
+            Prompt.Reference(text: "hello lah", base64: "S1"),
+            Prompt.Reference(text: "", base64: "x"),
+            Prompt.Reference(text: "two", base64: "S2")
+        ])
+        var audio: [String] = []
+        for part in p { if case .audio(let b, _) = part { audio.append(b) } }
+        XCTAssertEqual(audio, ["S1", "S2", "TARGET"])
+        if case .text(let first) = p[0] { XCTAssertTrue(first.contains("2 reference recordings")) } else { XCTFail("first part should be text") }
+        let none = Prompt.userParts(audioBase64: "T", references: [])
+        XCTAssertEqual(none.filter { if case .audio = $0 { return true } else { return false } }.count, 1)
+    }
+}
+
+final class FakeTransport: HTTPTransport, @unchecked Sendable {
+    struct Step {
+        var status: Int
+        var body: Any?
+        var error: Error?
+    }
+
+    private let lock = NSLock()
+    private var script: [Step]
+    private var _requests: [URLRequest] = []
+
+    init(_ script: [Step]) { self.script = script }
+
+    var requests: [URLRequest] {
+        lock.lock(); defer { lock.unlock() }
+        return _requests
+    }
+
+    func bodies() -> [[String: Any]] {
+        requests.compactMap { r in
+            guard let d = r.httpBody else { return nil }
+            return (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any]
+        }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let step: Step? = {
+            lock.lock(); defer { lock.unlock() }
+            _requests.append(request)
+            return script.isEmpty ? nil : script.removeFirst()
+        }()
+        guard let s = step else { throw URLError(.badServerResponse) }
+        if let e = s.error { throw e }
+        let data = s.body == nil ? Data() : try JSONSerialization.data(withJSONObject: s.body!, options: [])
+        return (data, s.status)
+    }
+}
+
+func okBody(_ text: String) -> [String: Any] {
+    ["candidates": [["content": ["parts": [["text": "thinking", "thought": true], ["text": text]]], "finishReason": "STOP"]]]
+}
+
+final class GeminiTests: XCTestCase {
+    func testParseResultForms() {
+        let a = GeminiClient.parseResult("{\"transcript\":\"a\",\"final\":\"b\"}")
+        XCTAssertEqual(a.transcript, "a")
+        XCTAssertEqual(a.finalText, "b")
+        XCTAssertTrue(a.structured)
+        XCTAssertEqual(GeminiClient.parseResult("```json\n{\"transcript\":\"a\",\"final\":\"b\"}\n```").finalText, "b")
+        XCTAssertEqual(GeminiClient.parseResult("Sure: {\"transcript\":\"a\",\"final\":\"\"} done").finalText, "a")
+        let plain = GeminiClient.parseResult("just text")
+        XCTAssertEqual(plain.finalText, "just text")
+        XCTAssertFalse(plain.structured)
+        XCTAssertEqual(GeminiClient.parseResult("{\"final\":\"only\"}").transcript, "only")
+    }
+
+    func testWalksDownRequestShapesAndRemembers() async throws {
+        let unknown: [String: Any] = ["error": ["message": "Invalid JSON payload received. Unknown name \"responseFormat\" at 'generation_config': Cannot find field."]]
+        let t = FakeTransport([
+            .init(status: 400, body: unknown),
+            .init(status: 400, body: unknown),
+            .init(status: 200, body: okBody("{\"transcript\":\"hi lah\",\"final\":\"Hi lah.\"}")),
+            .init(status: 200, body: okBody("{\"transcript\":\"x\",\"final\":\"y\"}"))
+        ])
+        let c = GeminiClient(transport: t)
+        let r = try await c.generate(apiKey: "k", models: ["m1"], system: "s", parts: [.text("p")], thinking: "low")
+        XCTAssertEqual(r.finalText, "Hi lah.")
+        XCTAssertEqual(r.variant, "legacy+think")
+        XCTAssertEqual(t.requests.count, 3)
+        XCTAssertEqual(t.requests[0].value(forHTTPHeaderField: "x-goog-api-key"), "k")
+        XCTAssertTrue(t.requests[0].url?.absoluteString.hasSuffix("/v1beta/models/m1:generateContent") ?? false)
+        let b = t.bodies()
+        XCTAssertNotNil((b[0]["generationConfig"] as? [String: Any])?["responseFormat"])
+        let legacy = (b[2]["generationConfig"] as? [String: Any])?["responseSchema"] as? [String: Any]
+        XCTAssertEqual(legacy?["type"] as? String, "OBJECT")
+        _ = try await c.generate(apiKey: "k", models: ["m1"], system: "s", parts: [], thinking: "low")
+        XCTAssertEqual(t.requests.count, 4, "second request goes straight to the shape that worked")
+    }
+
+    func testFallsBackToBackupModelOnQuota() async throws {
+        let quota: [String: Any] = ["error": ["status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded", "details": [["retryDelay": "23s"]]]]
+        let t = FakeTransport([.init(status: 429, body: quota), .init(status: 200, body: okBody("{\"transcript\":\"a\",\"final\":\"a\"}"))])
+        let r = try await GeminiClient(transport: t).generate(apiKey: "k", models: ["main", "backup", "main"], system: "s", parts: [])
+        XCTAssertEqual(r.model, "backup")
+        XCTAssertEqual(r.fallbackFrom, ["main"])
+    }
+
+    func testErrorsAreClassified() async {
+        func kind(_ steps: [FakeTransport.Step], key: String = "k", models: [String] = ["a", "b"]) async -> (GeminiError?, Int) {
+            let t = FakeTransport(steps)
+            do {
+                _ = try await GeminiClient(transport: t).generate(apiKey: key, models: models, system: "s", parts: [])
+                return (nil, t.requests.count)
+            } catch let e as GeminiError {
+                return (e, t.requests.count)
+            } catch {
+                return (nil, -1)
+            }
+        }
+        let badKey = await kind([.init(status: 400, body: ["error": ["message": "API key not valid. Please pass a valid API key."]])])
+        XCTAssertEqual(badKey.0?.kind, .key)
+        XCTAssertEqual(badKey.1, 1, "a bad key is not retried on the backup model")
+        let noKey = await kind([], key: "")
+        XCTAssertEqual(noKey.0?.kind, .key)
+        let net = await kind([.init(status: 0, body: nil, error: URLError(.notConnectedToInternet))], models: ["a"])
+        XCTAssertEqual(net.0?.kind, .network)
+        let slow = await kind([.init(status: 0, body: nil, error: URLError(.timedOut))], models: ["a"])
+        XCTAssertEqual(slow.0?.kind, .timeout)
+        let blocked = await kind([.init(status: 200, body: ["promptFeedback": ["blockReason": "SAFETY"]])], models: ["a"])
+        XCTAssertEqual(blocked.0?.kind, .blocked)
+        let daily = await kind([.init(status: 429, body: ["error": ["message": "limit: GenerateRequestsPerDayPerProjectPerModel-FreeTier"]])], models: ["a"])
+        XCTAssertEqual(daily.0?.kind, .quota)
+        XCTAssertEqual(daily.0?.daily, true)
+        let odd = await kind([.init(status: 400, body: ["error": ["message": "Audio is too long"]])], models: ["a"])
+        XCTAssertEqual(odd.0?.kind, .bad)
+        XCTAssertTrue(odd.0?.message.contains("Audio is too long") ?? false)
+    }
+
+    func testListModelsKeepsTextModels() async throws {
+        let t = FakeTransport([.init(status: 200, body: ["models": [
+            ["name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]],
+            ["name": "models/gemini-3.8-flash-tts", "supportedGenerationMethods": ["generateContent"]],
+            ["name": "models/gemini-embedding-2", "supportedGenerationMethods": ["embedContent"]],
+            ["name": "models/gemini-3.5-transcribe", "supportedGenerationMethods": ["generateContent"]]
+        ]])])
+        let list = try await GeminiClient(transport: t).listModels(apiKey: "k")
+        XCTAssertEqual(list, ["gemini-3.5-transcribe", "gemini-3.8-flash"])
+    }
+}
+
+final class RulesAndStoreTests: XCTestCase {
+    func testApplyAlwaysReplacesWholeWordsOnlyWhenMarked() {
+        let c = [
+            Correction(heard: "Davy", meant: "Devi", always: true),
+            Correction(heard: "law", meant: "LOL", always: false),
+            Correction(heard: "宝贝", meant: "Baobei", always: true)
+        ]
+        XCTAssertEqual(TextRules.applyAlways("Ask davy. The Davys know the law. 我的宝贝", corrections: c), "Ask Devi. The Davys know the law. 我的Baobei")
+    }
+
+    func testSentencesFromFile() {
+        let text = "\u{FEFF}- First one lah\n2. Second one\n\n   \nx\nFirst one lah\n3) 第三句"
+        XCTAssertEqual(TextRules.sentences(fromFile: text), ["First one lah", "Second one", "第三句"])
+    }
+
+    func testWavHeader() {
+        let pcm = Data(repeating: 0, count: 32000)
+        let wav = Wav.encode(pcm16: pcm)
+        XCTAssertEqual(wav.count, 32044)
+        XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: wav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+        XCTAssertEqual(wav[24], 0x80)
+        XCTAssertEqual(wav[25], 0x3E, "16000 Hz little-endian")
+        XCTAssertEqual(wav[22], 1, "mono")
+        XCTAssertEqual(Wav.duration(wav: wav), 1.0, accuracy: 0.001)
+    }
+
+    func testSettingsDecodeToleratesMissingAndUnknownKeys() throws {
+        let json = "{\"tidy\":\"condense\",\"somethingNew\":1,\"sampleCount\":\"bad\"}".data(using: .utf8)!
+        let s = try JSONDecoder().decode(AppSettings.self, from: json)
+        XCTAssertEqual(s.tidy, .condense)
+        XCTAssertEqual(s.sampleCount, 8)
+        XCTAssertEqual(s.model, "gemini-3.8-flash")
+    }
+
+    func testStorePersistsEverything() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sl-\(UUID().uuidString)", isDirectory: true)
+        var st = FileStore(dir: dir)
+        XCTAssertEqual(st.settings.tidy, .clean)
+        st.update { $0.tidy = .condense; $0.historyDays = 1 }
+        let e = st.addHistory(HistoryEntry(style: .casual, level: .clean, transcript: "hello lah", finalText: "hello lah"))
+        st.addHistory(HistoryEntry(ts: Date().addingTimeInterval(-3 * 86400), style: .casual, level: .clean, transcript: "old", finalText: "old"))
+        XCTAssertEqual(st.history.count, 1)
+        XCTAssertEqual(st.searchHistory("HELLO").first?.id, e.id)
+        XCTAssertEqual(st.searchHistory("zzz").count, 0)
+
+        st.saveCorrection(Correction(heard: "Davy", meant: "Devi"))
+        st.saveCorrection(Correction(heard: "davy", meant: "devi", note: "name"))
+        XCTAssertEqual(st.corrections.count, 1)
+        XCTAssertEqual(st.corrections.first?.note, "name")
+        XCTAssertNil(st.saveCorrection(Correction(heard: "x", meant: "")))
+
+        let a = st.addSample(text: "one", wav: Data("AAAA".utf8), durationSec: 2)!
+        st.addSample(text: "two", wav: Data("BBBB".utf8), durationSec: 2)
+        let a2 = st.addSample(text: "one", wav: Data("CCCC".utf8), durationSec: 3)!
+        XCTAssertEqual(st.samples.count, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: st.samplePath(a.id).path), "re-recording replaces the old file")
+        st.updateSample(id: a2.id) { $0.baselineErr = 0.5 }
+        let picked = st.pickSamples(count: 5)
+        XCTAssertEqual(picked.first?.text, "one", "worst-recognised sample goes first")
+        XCTAssertEqual(picked.first?.base64, Data("CCCC".utf8).base64EncodedString())
+        XCTAssertEqual(st.pickSamples(count: 5, excluding: a2.id).count, 1)
+        XCTAssertEqual(st.pickSamples(count: 0).count, 0)
+
+        st = FileStore(dir: dir)
+        XCTAssertEqual(st.settings.tidy, .condense)
+        XCTAssertEqual(st.samples.count, 2)
+        XCTAssertEqual(st.corrections.count, 1)
+
+        try "{broken".data(using: .utf8)!.write(to: dir.appendingPathComponent("history.json"))
+        st = FileStore(dir: dir)
+        XCTAssertEqual(st.history.count, 0)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("history.json.broken-") }, "broken file is kept aside")
+
+        st.wipeAll()
+        XCTAssertEqual(st.samples.count, 0)
+        XCTAssertEqual(st.settings.tidy, .clean)
+    }
+
+    func testCheckSummaryRates() {
+        let rows = [
+            CheckRow(id: "1", text: "a", base: .init(text: "", errors: 2, tokens: 10, fixes: []), tuned: .init(text: "", errors: 1, tokens: 10, fixes: [])),
+            CheckRow(id: "2", text: "b", base: .init(text: "", errors: 3, tokens: 10, fixes: []), tuned: nil)
+        ]
+        let s = CheckSummary(model: "m", rows: rows)
+        XCTAssertEqual(s.sentences, 1)
+        XCTAssertEqual(s.baseRate, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(s.tunedRate, 0.1, accuracy: 0.0001)
+    }
+}

@@ -1,0 +1,67 @@
+# SayLah privacy policy
+
+_Last updated: [DATE]_
+
+SayLah is published by [YOUR NAME] ("we"). Contact: [YOUR EMAIL].
+
+## The short version
+
+SayLah has no server and we receive none of your data. Your recordings are
+sent from your iPhone straight to Google's Gemini service, using an API key
+that belongs to you. Everything else stays on your iPhone.
+
+## What SayLah stores on your iPhone
+
+- Your Gemini API key, in the iOS Keychain.
+- Your dictation history (the text, not the audio).
+- Your practice recordings and the sentences they belong to.
+- The words you teach it, your settings and the optional "About you" note.
+
+You can delete all of it at any time in Settings > Delete all my data, or by
+deleting the app.
+
+## What leaves your iPhone
+
+When you dictate, SayLah sends the following to Google Gemini
+(generativelanguage.googleapis.com) so that it can return text:
+
+- the recording you just made
+- a few of your practice recordings and their sentences, if voice samples are on
+- the words you have taught it
+- your "About you" note, if you wrote one
+
+This is sent under your own Gemini API key and is handled by Google under the
+terms you accepted with Google. On Gemini's free tier, Google may use this
+content to improve its products and people at Google may review it. Do not
+dictate confidential, medical or other sensitive information on a free key.
+See https://ai.google.dev/gemini-api/terms.
+
+Nothing is sent anywhere else. SayLah contains no advertising, no analytics
+and no tracking.
+
+## The keyboard and "Allow Full Access"
+
+The SayLah keyboard needs Full Access only so that it can talk to the SayLah
+app on your iPhone to start and stop dictation. The keyboard does not record
+what you type, does not store it and does not send it anywhere. Typing works
+without Full Access.
+
+## Microphone
+
+SayLah uses the microphone only after you tap a microphone button. If you
+turn on "Keep the microphone ready", iOS shows its orange microphone indicator
+during that time; nothing is recorded or sent until you tap the microphone.
+
+## Saving to a folder
+
+If you turn on "Save each dictation to a file", the text is written to the
+folder you chose. If that folder belongs to a cloud storage service, that
+service's own privacy policy applies to those files.
+
+## Age
+
+SayLah is for adults aged 18 and over, as Google's Gemini API terms require.
+
+## Changes
+
+We will update this page if the app changes how it handles data.

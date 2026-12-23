@@ -1,0 +1,134 @@
+import Foundation
+
+/// How the app and its keyboard talk to each other.
+///
+/// iOS does not let a keyboard use the microphone or (without Full Access)
+/// the network, so the app does the recording and the Gemini call. They
+/// share a folder (the App Group container) and send each other wake-up
+/// signals (Darwin notifications, which carry no data).
+///
+///   keyboard -> app : signals "start.<style>", "stop", "cancel"
+///   app -> keyboard : files state.json / result.json / config.json, plus a
+///                     "changed" signal so the keyboard re-reads them
+///
+/// The keyboard only ever READS the shared folder, so typing keeps working
+/// without Full Access.
+enum Bridge {
+    static var groupID: String {
+        (Bundle.main.object(forInfoDictionaryKey: "SLAppGroup") as? String) ?? ""
+    }
+
+    static var urlScheme: String {
+        (Bundle.main.object(forInfoDictionaryKey: "SLURLScheme") as? String) ?? "saylah"
+    }
+
+    /// The automated tests point this at a temporary folder.
+    static var overrideDirectory: URL?
+
+    static var container: URL? {
+        if let o = overrideDirectory { return o }
+        let id = groupID
+        if id.isEmpty { return nil }
+        guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) else { return nil }
+        let dir = base.appendingPathComponent("bridge", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    // MARK: signals
+
+    /// The automated tests use this to keep one test's signals away from another's.
+    static var signalPrefixOverride: String?
+
+    static func signal(_ name: String) -> String { "\(signalPrefixOverride ?? groupID).\(name)" }
+    static let startSignals = ["start.casual", "start.work", "start.neutral"]
+    static let stopSignal = "stop"
+    static let cancelSignal = "cancel"
+    static let changedSignal = "changed"
+
+    // MARK: files
+
+    enum Phase: String, Codable {
+        case idle, listening, transcribing, error
+    }
+
+    struct State: Codable, Equatable {
+        var phase: Phase = .idle
+        /// Seconds since 1970. The app refreshes this while its microphone
+        /// session is alive; a stale value means the app is not running.
+        var heartbeat: Double = 0
+        var message: String = ""
+        var micReady: Bool = false
+
+        var isAlive: Bool {
+            Date().timeIntervalSince1970 - heartbeat < 2.5
+        }
+    }
+
+    struct Result: Codable, Equatable {
+        var id: String = ""
+        var text: String = ""
+        var at: Double = 0
+
+        var isFresh: Bool {
+            !id.isEmpty && Date().timeIntervalSince1970 - at < 180
+        }
+    }
+
+    struct Config: Codable, Equatable {
+        var ready: Bool = false
+        var hasKey: Bool = false
+        var defaultStyle: String = "neutral"
+        var trailingSpace: Bool = true
+        var sounds: Bool = true
+        /// Typing help on the keyboard.
+        var autocorrect: Bool = true
+        var keyHaptics: Bool = true
+        /// The user's own words: never auto-corrected, and offered while typing.
+        var words: [String] = []
+
+        init() {}
+
+        /// Missing keys keep their defaults, so the app and keyboard can be
+        /// updated in either order.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            ready = (try? c.decodeIfPresent(Bool.self, forKey: .ready)) ?? false
+            hasKey = (try? c.decodeIfPresent(Bool.self, forKey: .hasKey)) ?? false
+            defaultStyle = (try? c.decodeIfPresent(String.self, forKey: .defaultStyle)) ?? "neutral"
+            trailingSpace = (try? c.decodeIfPresent(Bool.self, forKey: .trailingSpace)) ?? true
+            sounds = (try? c.decodeIfPresent(Bool.self, forKey: .sounds)) ?? true
+            autocorrect = (try? c.decodeIfPresent(Bool.self, forKey: .autocorrect)) ?? true
+            keyHaptics = (try? c.decodeIfPresent(Bool.self, forKey: .keyHaptics)) ?? true
+            words = (try? c.decodeIfPresent([String].self, forKey: .words)) ?? []
+        }
+    }
+
+    private static func read<T: Decodable>(_ name: String, _ type: T.Type) -> T? {
+        guard let url = container?.appendingPathComponent(name), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    @discardableResult
+    private static func write<T: Encodable>(_ name: String, _ value: T) -> Bool {
+        guard let url = container?.appendingPathComponent(name), let data = try? JSONEncoder().encode(value) else { return false }
+        do {
+            try data.write(to: url, options: [.atomic])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static func readState() -> State { read("state.json", State.self) ?? State() }
+    static func readResult() -> Result? { read("result.json", Result.self) }
+    static func readConfig() -> Config { read("config.json", Config.self) ?? Config() }
+
+    static func writeState(_ s: State) { write("state.json", s) }
+    static func writeResult(_ r: Result) { write("result.json", r) }
+    static func writeConfig(_ c: Config) { write("config.json", c) }
+
+    static func clearResult() {
+        if let url = container?.appendingPathComponent("result.json") { try? FileManager.default.removeItem(at: url) }
+    }
+}

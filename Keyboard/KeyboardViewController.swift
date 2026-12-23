@@ -1,0 +1,978 @@
+import UIKit
+
+/// The SayLah keyboard: a normal typing keyboard (English, plus basic
+/// pinyin for Chinese) with a microphone bar on top.
+///
+/// iOS does not let keyboards use the microphone, so the mic button asks
+/// the SayLah app to record. The finished text comes back through the
+/// shared folder and is typed here. See Shared/Bridge.swift.
+final class KeyboardViewController: UIInputViewController {
+    // MARK: state
+
+    private var page: KeyPage = .letters
+    private var chinese = false
+    private var shifted = false
+    private var capsLock = false
+    private var lastShiftTap = Date.distantPast
+    private var pinyin = ""
+    private var candidates: [PinyinEngine.Candidate] = []
+    private lazy var engine: PinyinEngine? = {
+        let e = PinyinEngine()
+        e?.learned = (defaults.dictionary(forKey: "pinyinLearned") as? [String: String]) ?? [:]
+        return e
+    }()
+
+    // English typing help
+    private lazy var english = EnglishHelper(kept: defaults.stringArray(forKey: "keptWords") ?? [])
+    private var suggestions: [EnglishHelper.Suggestion] = []
+    /// The last auto-correction, so one tap on delete can take it back.
+    private var lastCorrection: (typed: String, changedTo: String)?
+    /// A word the user just restored: leave it alone this time.
+    private var leaveAlone = ""
+    /// Text replacements from the iPhone's own settings (shortcut -> phrase).
+    private var replacements: [String: String] = [:]
+    private var config = Bridge.Config()
+    private var pollCount = 0
+    private var dictationActive = false
+    private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
+    private let preview = UILabel()
+    private var spaceTravel: CGFloat = 0
+
+    private var style = "neutral"
+    private var styleChosen = false
+    private var waitingForApp = false
+    private var waitingSince = Date.distantPast
+    private var lastInsertCount = 0
+    private var undoUntil = Date.distantPast
+    private var shownNote = ""
+    private var noteUntil = Date.distantPast
+
+    private var pollTimer: Timer?
+    private var deleteTimer: Timer?
+    private var deleteTicks = 0
+    private var changedObserver: DarwinObserver?
+    var defaults = UserDefaults.standard
+
+    // The automated tests stand in for the text field and the system here.
+    var proxyOverride: UITextDocumentProxy?
+    var fullAccessOverride: Bool?
+    var globeOverride: Bool?
+    private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
+    private var fullAccess: Bool { fullAccessOverride ?? hasFullAccess }
+
+    // MARK: views
+
+    private let topBar = UIStackView()
+    let styleButton = UIButton(type: .system)
+    let statusLabel = UILabel()
+    let undoButton = UIButton(type: .system)
+    let micButton = UIButton(type: .system)
+    private let candidateScroll = UIScrollView()
+    let candidateStack = UIStackView()
+    let composingLabel = UILabel()
+    let rowsStack = UIStackView()
+    private var heightConstraint: NSLayoutConstraint?
+
+    // MARK: lifecycle
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        style = defaults.string(forKey: "style") ?? Bridge.readConfig().defaultStyle
+        styleChosen = defaults.string(forKey: "style") != nil
+        chinese = defaults.bool(forKey: "chinese")
+        loadConfig()
+        buildTopBar()
+        buildRows()
+        buildPreview()
+        rebuildKeys()
+        refreshStatus()
+        // Only inside a real keyboard: the iPhone's text replacements ("omw" -> "On my way!").
+        if proxyOverride == nil {
+            requestSupplementaryLexicon { [weak self] lexicon in
+                var map: [String: String] = [:]
+                for entry in lexicon.entries where entry.userInput != entry.documentText {
+                    map[entry.userInput.lowercased()] = entry.documentText
+                }
+                DispatchQueue.main.async { self?.replacements = map }
+            }
+        }
+    }
+
+    func loadConfig() {
+        config = Bridge.readConfig()
+        english.setWords(config.words)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if heightConstraint == nil, let v = view {
+            let h = v.heightAnchor.constraint(equalToConstant: 266)
+            h.priority = UILayoutPriority(999)
+            h.isActive = true
+            heightConstraint = h
+        }
+        loadConfig()
+        updateShiftForContext()
+        refreshSuggestions()
+        startPolling()
+        poll()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopPolling()
+        deleteTimer?.invalidate()
+        deleteTimer = nil
+        preview.isHidden = true
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        updateShiftForContext()
+        updateEnterTitle()
+        refreshSuggestions()
+    }
+
+    // MARK: building
+
+    private func buildTopBar() {
+        guard let root = view else { return }
+        topBar.axis = .horizontal
+        topBar.alignment = .center
+        topBar.spacing = 8
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(topBar)
+
+        styleButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        styleButton.tintColor = .systemBlue
+        undoButton.tintColor = .systemBlue
+        styleButton.addTarget(self, action: #selector(cycleStyle), for: .touchUpInside)
+        styleButton.setContentHuggingPriority(.required, for: .horizontal)
+        styleButton.accessibilityHint = "Changes the writing style used for dictation"
+
+        statusLabel.font = .systemFont(ofSize: 14)
+        statusLabel.textColor = .secondaryLabel
+        statusLabel.adjustsFontSizeToFitWidth = true
+        statusLabel.minimumScaleFactor = 0.75
+        statusLabel.numberOfLines = 2
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        undoButton.setTitle("Undo", for: .normal)
+        undoButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        undoButton.addTarget(self, action: #selector(undoInsert), for: .touchUpInside)
+        undoButton.isHidden = true
+        undoButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        micButton.setImage(UIImage(systemName: "mic.fill"), for: .normal)
+        micButton.tintColor = .white
+        micButton.backgroundColor = .systemBlue
+        micButton.layer.cornerRadius = 20
+        micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
+        micButton.accessibilityLabel = "Dictate"
+        micButton.translatesAutoresizingMaskIntoConstraints = false
+        micButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
+        micButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
+
+        composingLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        composingLabel.textColor = .label
+        composingLabel.setContentHuggingPriority(.required, for: .horizontal)
+        composingLabel.isHidden = true
+
+        candidateStack.axis = .horizontal
+        candidateStack.spacing = 14
+        candidateStack.alignment = .center
+        candidateStack.translatesAutoresizingMaskIntoConstraints = false
+        candidateScroll.showsHorizontalScrollIndicator = false
+        candidateScroll.addSubview(candidateStack)
+        candidateScroll.isHidden = true
+        candidateScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        NSLayoutConstraint.activate([
+            candidateStack.leadingAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.leadingAnchor),
+            candidateStack.trailingAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.trailingAnchor),
+            candidateStack.topAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.topAnchor),
+            candidateStack.bottomAnchor.constraint(equalTo: candidateScroll.contentLayoutGuide.bottomAnchor),
+            candidateStack.heightAnchor.constraint(equalTo: candidateScroll.frameLayoutGuide.heightAnchor)
+        ])
+
+        for v in [styleButton, composingLabel, candidateScroll, statusLabel, undoButton, micButton] as [UIView] {
+            topBar.addArrangedSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: root.topAnchor, constant: 2),
+            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+            topBar.heightAnchor.constraint(equalToConstant: 44),
+            candidateScroll.heightAnchor.constraint(equalToConstant: 44),
+            styleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+    }
+
+    /// The enlarged letter shown above a key while it is pressed.
+    private func buildPreview() {
+        guard let root = view else { return }
+        preview.textAlignment = .center
+        preview.font = .systemFont(ofSize: 30)
+        preview.textColor = .label
+        preview.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.55, alpha: 1) : UIColor.white }
+        preview.layer.cornerRadius = 8
+        preview.layer.masksToBounds = true
+        preview.layer.borderWidth = 0.5
+        preview.layer.borderColor = UIColor.separator.cgColor
+        preview.isHidden = true
+        preview.isUserInteractionEnabled = false
+        preview.isAccessibilityElement = false
+        root.addSubview(preview)
+    }
+
+    private func buildRows() {
+        guard let root = view else { return }
+        rowsStack.axis = .vertical
+        rowsStack.distribution = .fillEqually
+        rowsStack.spacing = 10
+        rowsStack.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(rowsStack)
+        NSLayoutConstraint.activate([
+            rowsStack.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 4),
+            rowsStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 3),
+            rowsStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -3),
+            rowsStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4)
+        ])
+    }
+
+    /// Updates letters and the shift key for the current shift state. Keys are
+    /// not replaced, so a second finger already resting on a key keeps working.
+    private func refreshKeyLabels() {
+        for case let row as UIStackView in rowsStack.arrangedSubviews {
+            for case let b as KeyButton in row.arrangedSubviews {
+                switch b.key {
+                case .char(let c):
+                    let shown = (page == .letters && (shifted || capsLock) && !chinese) ? c.uppercased() : c
+                    b.setTitle(shown, for: .normal)
+                    b.accessibilityLabel = shown
+                case .shift:
+                    let name = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
+                    b.setImage(UIImage(systemName: name), for: .normal)
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    private func rebuildKeys() {
+        preview.isHidden = true
+        for v in rowsStack.arrangedSubviews {
+            rowsStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        let rows = KeyLayouts.rows(page: page, chinese: chinese, showGlobe: globeOverride ?? needsInputModeSwitchKey)
+        for keys in rows {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.distribution = .fill
+            row.spacing = 6
+            // Every key's width is its weight times the row's unit width, so
+            // rows stay centred and no key is squeezed on narrow phones.
+            var reference: UIView?
+            var referenceWeight: CGFloat = 1
+            for key in keys {
+                let piece: UIView
+                if case .gap(let w) = key {
+                    piece = GapView(weight: w)
+                } else {
+                    let b = KeyButton(key: key)
+                    configure(b)
+                    piece = b
+                }
+                row.addArrangedSubview(piece)
+                if let first = reference {
+                    piece.widthAnchor.constraint(equalTo: first.widthAnchor, multiplier: key.weight / referenceWeight).isActive = true
+                } else {
+                    reference = piece
+                    referenceWeight = key.weight
+                }
+            }
+            rowsStack.addArrangedSubview(row)
+        }
+        updateEnterTitle()
+    }
+
+    private func configure(_ b: KeyButton) {
+        switch b.key {
+        case .char(let c):
+            let shown = (page == .letters && (shifted || capsLock) && !chinese) ? c.uppercased() : c
+            b.setTitle(shown, for: .normal)
+            b.accessibilityLabel = shown
+            b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
+            b.addTarget(self, action: #selector(keyDown(_:)), for: .touchDown)
+            b.addTarget(self, action: #selector(keyReleased(_:)), for: [.touchUpOutside, .touchCancel, .touchDragExit])
+        case .shift:
+            let name = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
+            b.setImage(UIImage(systemName: name), for: .normal)
+            b.accessibilityLabel = "Shift"
+            b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
+        case .backspace:
+            b.setImage(UIImage(systemName: "delete.left"), for: .normal)
+            b.accessibilityLabel = "Delete"
+            b.addTarget(self, action: #selector(deleteDown), for: .touchDown)
+            b.addTarget(self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        case .numbers:
+            titleKey(b, "123", "Numbers")
+        case .symbols:
+            titleKey(b, "#+=", "Symbols")
+        case .letters:
+            titleKey(b, chinese ? "拼音" : "ABC", "Letters")
+        case .language:
+            titleKey(b, chinese ? "EN" : "中", chinese ? "Switch to English" : "Switch to Chinese pinyin")
+        case .globe:
+            b.setImage(UIImage(systemName: "globe"), for: .normal)
+            b.accessibilityLabel = "Next keyboard"
+            b.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        case .space:
+            titleKey(b, chinese ? "空格" : "space", "Space")
+            b.titleLabel?.font = .systemFont(ofSize: 15)
+            b.accessibilityHint = "Touch and hold, then slide, to move the cursor"
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(spaceHeld(_:)))
+            hold.minimumPressDuration = 0.35
+            b.addGestureRecognizer(hold)
+        case .enter:
+            titleKey(b, "return", "Return")
+            b.titleLabel?.font = .systemFont(ofSize: 15)
+        case .gap:
+            break
+        }
+    }
+
+    private func titleKey(_ b: KeyButton, _ title: String, _ label: String) {
+        b.setTitle(title, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: 15)
+        b.accessibilityLabel = label
+        b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
+        b.addTarget(self, action: #selector(feedback), for: .touchDown)
+    }
+
+    @objc private func feedback() {
+        if config.keyHaptics && fullAccess { tapFeedback.impactOccurred() }
+    }
+
+    @objc private func keyDown(_ sender: KeyButton) {
+        feedback()
+        guard let root = view, let title = sender.title(for: .normal) else { return }
+        let key = sender.convert(sender.bounds, to: root)
+        let width = max(key.width + 14, 44)
+        var x = key.midX - width / 2
+        x = min(max(2, x), root.bounds.width - width - 2)
+        preview.text = title
+        preview.frame = CGRect(x: x, y: max(0, key.minY - key.height - 6), width: width, height: key.height + 4)
+        preview.isHidden = false
+        root.bringSubviewToFront(preview)
+    }
+
+    @objc private func keyReleased(_ sender: KeyButton) {
+        preview.isHidden = true
+    }
+
+    /// Holding the space bar turns it into a cursor control, as on the Apple keyboard.
+    @objc private func spaceHeld(_ gesture: UILongPressGestureRecognizer) {
+        let x = gesture.location(in: view).x
+        switch gesture.state {
+        case .began:
+            commitPinyinRaw()
+            spaceTravel = x
+            feedback()
+            rowsStack.alpha = 0.45
+        case .changed:
+            let step: CGFloat = 9
+            while x - spaceTravel >= step {
+                proxy.adjustTextPosition(byCharacterOffset: 1)
+                spaceTravel += step
+            }
+            while spaceTravel - x >= step {
+                proxy.adjustTextPosition(byCharacterOffset: -1)
+                spaceTravel -= step
+            }
+        default:
+            rowsStack.alpha = 1
+            lastCorrection = nil
+            updateShiftForContext()
+            refreshSuggestions()
+        }
+    }
+
+    private func updateEnterTitle() {
+        let title: String
+        switch proxy.returnKeyType ?? .default {
+        case .send: title = "send"
+        case .search, .google, .yahoo: title = "search"
+        case .go: title = "go"
+        case .done: title = "done"
+        case .next: title = "next"
+        case .join: title = "join"
+        default: title = "return"
+        }
+        for case let row as UIStackView in rowsStack.arrangedSubviews {
+            for case let b as KeyButton in row.arrangedSubviews where b.key == .enter {
+                b.setTitle(!pinyin.isEmpty ? "confirm" : title, for: .normal)
+            }
+        }
+    }
+
+    // MARK: typing
+
+    @objc private func keyTapped(_ sender: KeyButton) {
+        preview.isHidden = true
+        switch sender.key {
+        case .char(let c):
+            typeCharacter(c)
+        case .shift:
+            let now = Date()
+            if capsLock {
+                capsLock = false
+                shifted = false
+                lastShiftTap = Date.distantPast
+            } else if now.timeIntervalSince(lastShiftTap) < 0.35 {
+                capsLock = true
+                shifted = true
+                lastShiftTap = now
+            } else {
+                shifted.toggle()
+                lastShiftTap = now
+            }
+            refreshKeyLabels()
+        case .numbers:
+            commitPinyinRaw()
+            page = .numbers
+            rebuildKeys()
+            refreshSuggestions()
+        case .symbols:
+            page = .symbols
+            rebuildKeys()
+            refreshSuggestions()
+        case .letters:
+            page = .letters
+            rebuildKeys()
+            refreshSuggestions()
+        case .language:
+            commitPinyinRaw()
+            chinese.toggle()
+            defaults.set(chinese, forKey: "chinese")
+            if chinese && engine == nil { flash("Chinese typing is not available in this build.") }
+            page = .letters
+            rebuildKeys()
+            refreshSuggestions()
+        case .space:
+            typeSpace()
+        case .enter:
+            if !pinyin.isEmpty {
+                commitPinyinRaw()
+            } else {
+                autocorrectWord()
+                proxy.insertText("\n")
+            }
+            updateShiftForContext()
+            refreshSuggestions()
+        default:
+            break
+        }
+    }
+
+    private func typeCharacter(_ c: String) {
+        let isLetter = c.count == 1 && (c >= "a" && c <= "z")
+        if chinese && page == .letters && isLetter && engine != nil {
+            pinyin += c
+            refreshCandidates()
+            return
+        }
+        commitPinyinRaw()
+        let upper = page == .letters && (shifted || capsLock)
+        // Punctuation ends the word, so fix it first. An apostrophe is part of a word.
+        if KeyboardViewController.wordEnders.contains(c) { autocorrectWord() }
+        if isLetter || c == "'" { lastCorrection = nil }
+        proxy.insertText(upper ? c.uppercased() : c)
+        if shifted && !capsLock {
+            shifted = false
+            refreshKeyLabels()
+        }
+        if page != .letters && (c == "'" ) {
+            page = .letters
+            rebuildKeys()
+        }
+        refreshSuggestions()
+    }
+
+    // MARK: English suggestions and auto-correction
+
+    /// Punctuation that ends a word in a sentence (not @ / - and the like, which sit inside addresses).
+    private static let wordEnders: Set<String> = [".", ",", "?", "!", ";", ":", ")", "\""]
+
+    /// Fields for names, addresses, codes and numbers ask not to be corrected.
+    private var fieldWantsHelp: Bool {
+        if (proxy.autocorrectionType ?? .default) == .no { return false }
+        switch proxy.keyboardType ?? .default {
+        case .emailAddress, .URL, .numberPad, .phonePad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad:
+            return false
+        default:
+            return true
+        }
+    }
+
+    private var typingHelpOn: Bool {
+        !chinese && pinyin.isEmpty && fieldWantsHelp
+    }
+
+    /// Fixes the word before the cursor as the user moves on from it.
+    private func autocorrectWord() {
+        lastCorrection = nil
+        guard typingHelpOn else { return }
+        let before = proxy.documentContextBeforeInput ?? ""
+        let word = EnglishHelper.currentWord(in: before)
+        if word.isEmpty { return }
+        if word == leaveAlone {
+            leaveAlone = ""
+            return
+        }
+        leaveAlone = ""
+        // Part of an address or a tag, such as name@mail.com or #topic.
+        let lead = before.dropLast(word.count)
+        if let joint = lead.last, "@./_-#:".contains(joint) { return }
+        var fixed: String?
+        if let phrase = replacements[word.lowercased()] {
+            fixed = phrase
+        } else if config.autocorrect {
+            fixed = english.correction(for: word, startsSentence: EnglishHelper.startsSentence(after: String(lead)))
+        }
+        guard let replacement = fixed, replacement != word else { return }
+        for _ in 0..<word.count { proxy.deleteBackward() }
+        proxy.insertText(replacement)
+        lastCorrection = (word, replacement)
+    }
+
+    /// One tap on delete straight after a correction puts back what was typed.
+    private func undoCorrection() -> Bool {
+        guard let last = lastCorrection else { return false }
+        lastCorrection = nil
+        let before = proxy.documentContextBeforeInput ?? ""
+        for tail in [" ", ""] where before.hasSuffix(last.changedTo + tail) {
+            for _ in 0..<(last.changedTo.count + tail.count) { proxy.deleteBackward() }
+            proxy.insertText(last.typed)
+            leaveAlone = last.typed
+            return true
+        }
+        return false
+    }
+
+    private func refreshSuggestions() {
+        var next: [EnglishHelper.Suggestion] = []
+        if typingHelpOn && page == .letters {
+            let before = proxy.documentContextBeforeInput ?? ""
+            let word = EnglishHelper.currentWord(in: before)
+            if !word.isEmpty {
+                let lead = String(before.dropLast(word.count))
+                next = english.suggestions(for: word, startsSentence: EnglishHelper.startsSentence(after: lead),
+                                           correct: config.autocorrect && word != leaveAlone)
+            }
+        }
+        if next != suggestions {
+            suggestions = next
+            refreshCandidates()
+        }
+    }
+
+    private func choose(_ suggestion: EnglishHelper.Suggestion) {
+        let before = proxy.documentContextBeforeInput ?? ""
+        let word = EnglishHelper.currentWord(in: before)
+        if suggestion.asTyped {
+            // "Keep it as I typed it": remember the word so it is never corrected again.
+            english.keep(word)
+            defaults.set(Array(english.kept), forKey: "keptWords")
+        } else {
+            for _ in 0..<word.count { proxy.deleteBackward() }
+            proxy.insertText(suggestion.text)
+        }
+        proxy.insertText(" ")
+        lastCorrection = nil
+        leaveAlone = ""
+        updateShiftForContext()
+        refreshSuggestions()
+    }
+
+    private func typeSpace() {
+        if !pinyin.isEmpty {
+            if let first = candidates.first {
+                choose(first)
+            } else {
+                commitPinyinRaw()
+            }
+            return
+        }
+        autocorrectWord()
+        let corrected = lastCorrection
+        let before = proxy.documentContextBeforeInput ?? ""
+        // Double space types a full stop, as on the Apple keyboard.
+        if !chinese, before.hasSuffix(" "), let prev = before.dropLast().last, prev.isLetter || prev.isNumber {
+            proxy.deleteBackward()
+            proxy.insertText(". ")
+        } else {
+            proxy.insertText(" ")
+        }
+        lastCorrection = corrected
+        if page != .letters {
+            page = .letters
+            rebuildKeys()
+        }
+        updateShiftForContext()
+        refreshSuggestions()
+    }
+
+    @objc private func deleteDown() {
+        feedback()
+        deleteOnce()
+        deleteTimer?.invalidate()
+        deleteTicks = 0
+        deleteTimer = Timer.scheduledTimer(timeInterval: 0.09, target: self, selector: #selector(deleteTick), userInfo: nil, repeats: true)
+    }
+
+    /// Holding delete: wait a moment, then keep deleting.
+    @objc private func deleteTick() {
+        deleteTicks += 1
+        if deleteTicks > 28 {
+            // Held for a while: go a word at a time.
+            if deleteTicks % 3 == 0 { deleteWord() }
+        } else if deleteTicks > 4 {
+            deleteOnce()
+        }
+    }
+
+    private func deleteWord() {
+        if !pinyin.isEmpty {
+            pinyin = ""
+            refreshCandidates()
+            return
+        }
+        let before = Array(proxy.documentContextBeforeInput ?? "")
+        if before.isEmpty {
+            proxy.deleteBackward()
+            return
+        }
+        var count = 0
+        var i = before.count - 1
+        while i >= 0 && before[i].isWhitespace {
+            count += 1
+            i -= 1
+        }
+        while i >= 0 && !before[i].isWhitespace {
+            count += 1
+            i -= 1
+        }
+        for _ in 0..<max(count, 1) { proxy.deleteBackward() }
+    }
+
+    @objc private func deleteUp() {
+        deleteTimer?.invalidate()
+        deleteTimer = nil
+        updateShiftForContext()
+        refreshSuggestions()
+    }
+
+    private func deleteOnce() {
+        if !pinyin.isEmpty {
+            pinyin.removeLast()
+            refreshCandidates()
+        } else if !undoCorrection() {
+            proxy.deleteBackward()
+        }
+    }
+
+    /// Capital letter at the start of a sentence, like the Apple keyboard.
+    private func updateShiftForContext() {
+        if capsLock || chinese || page != .letters { return }
+        let type = proxy.autocapitalizationType ?? .sentences
+        var want = false
+        if type != .none {
+            let before = proxy.documentContextBeforeInput ?? ""
+            let trimmed = before.trimmingCharacters(in: .whitespaces)
+            if before.isEmpty || before.hasSuffix("\n") {
+                want = true
+            } else if before.hasSuffix(" "), let last = trimmed.last, ".?!".contains(last) {
+                want = true
+            } else if type == .allCharacters {
+                want = true
+            }
+        }
+        if want != shifted {
+            shifted = want
+            refreshKeyLabels()
+        }
+    }
+
+    // MARK: pinyin
+
+    private func refreshCandidates() {
+        candidates = pinyin.isEmpty ? [] : (engine?.candidates(for: pinyin) ?? [])
+        for v in candidateStack.arrangedSubviews {
+            candidateStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        let composing = !pinyin.isEmpty
+        // While dictating, the status line matters more than word suggestions.
+        let suggesting = !composing && !suggestions.isEmpty && !dictationActive
+        let showing = composing || suggesting
+        composingLabel.text = pinyin
+        composingLabel.isHidden = !composing
+        candidateScroll.isHidden = !showing
+        statusLabel.isHidden = showing
+        styleButton.isHidden = showing
+        undoButton.isHidden = showing || Date() > undoUntil
+        if composing {
+            for (i, c) in candidates.enumerated() {
+                let b = UIButton(type: .system)
+                b.setTitle(c.word, for: .normal)
+                b.titleLabel?.font = .systemFont(ofSize: 20)
+                b.setTitleColor(.label, for: .normal)
+                b.tag = i
+                b.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+                candidateStack.addArrangedSubview(b)
+            }
+        } else if suggesting {
+            for (i, s) in suggestions.enumerated() {
+                let b = UIButton(type: .system)
+                b.setTitle(s.asTyped ? "\u{201C}\(s.text)\u{201D}" : s.text, for: .normal)
+                b.titleLabel?.font = .systemFont(ofSize: 17, weight: s.correction ? .semibold : .regular)
+                b.setTitleColor(.label, for: .normal)
+                b.tag = i
+                b.accessibilityHint = s.asTyped ? "Keeps the word as you typed it" : (s.correction ? "Auto-correction" : nil)
+                b.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+                candidateStack.addArrangedSubview(b)
+            }
+        }
+        candidateScroll.setContentOffset(.zero, animated: false)
+        updateEnterTitle()
+    }
+
+    @objc private func candidateTapped(_ sender: UIButton) {
+        feedback()
+        if pinyin.isEmpty {
+            guard suggestions.indices.contains(sender.tag) else { return }
+            choose(suggestions[sender.tag])
+            return
+        }
+        guard candidates.indices.contains(sender.tag) else { return }
+        choose(candidates[sender.tag])
+    }
+
+    private func choose(_ c: PinyinEngine.Candidate) {
+        proxy.insertText(c.word)
+        // Remember single words the user picks; a whole-sentence guess teaches nothing.
+        if c.word.count <= 4, let engine = engine {
+            engine.learn(String(pinyin.prefix(c.consumed)), c.word)
+            defaults.set(engine.learned, forKey: "pinyinLearned")
+        }
+        pinyin = String(pinyin.dropFirst(min(c.consumed, pinyin.count)))
+        refreshCandidates()
+    }
+
+    /// Types the letters as they are (for English words while in Chinese mode).
+    private func commitPinyinRaw() {
+        if pinyin.isEmpty { return }
+        proxy.insertText(pinyin)
+        pinyin = ""
+        refreshCandidates()
+    }
+
+    // MARK: dictation
+
+    private var styleTitle: String {
+        switch style {
+        case "casual": return "Chat"
+        case "work": return "Work"
+        default: return "As said"
+        }
+    }
+
+    @objc private func cycleStyle() {
+        let order = ["casual", "work", "neutral"]
+        let i = order.firstIndex(of: style) ?? 2
+        style = order[(i + 1) % order.count]
+        styleChosen = true
+        defaults.set(style, forKey: "style")
+        refreshStatus()
+    }
+
+    @objc private func micTapped() {
+        commitPinyinRaw()
+        noteUntil = Date.distantPast
+        let config = Bridge.readConfig()
+        if Bridge.container == nil || (!config.ready && !fullAccess) {
+            flash("To dictate: Settings > SayLah > Keyboards > Allow Full Access.", seconds: 6)
+            return
+        }
+        if !config.ready {
+            flash("Open SayLah and finish the setup first.", seconds: 5)
+            openApp(path: "open")
+            return
+        }
+        if !config.hasKey {
+            flash("Add your Gemini key in the SayLah app first.", seconds: 5)
+            openApp(path: "open")
+            return
+        }
+        if !styleChosen { style = config.defaultStyle }
+        let state = Bridge.readState()
+        if state.isAlive && state.micReady {
+            switch state.phase {
+            case .listening:
+                Signal.post(Bridge.signal(Bridge.stopSignal))
+            case .transcribing:
+                flash("Still writing… hold on.")
+            case .idle, .error:
+                Signal.post(Bridge.signal("start.\(style)"))
+                waitingForApp = true
+                waitingSince = Date()
+            }
+        } else {
+            // The app is not running with a live microphone: iOS only lets
+            // it start one while it is on screen, so open it.
+            waitingForApp = true
+            waitingSince = Date()
+            if !openApp(path: "dictate?style=\(style)") {
+                waitingForApp = false
+                flash("Open the SayLah app, tap Start dictating, then come back.", seconds: 6)
+            }
+        }
+        poll()
+    }
+
+    /// Opens the SayLah app. Keyboards have no official way to open another
+    /// app, so this walks up to the host application object, the approach
+    /// other dictation keyboards use.
+    @discardableResult
+    private func openApp(path: String) -> Bool {
+        guard let url = URL(string: "\(Bridge.urlScheme)://\(path)") else { return false }
+        var responder: UIResponder? = self
+        while let r = responder {
+            if let app = r as? UIApplication {
+                app.open(url, options: [:], completionHandler: nil)
+                return true
+            }
+            responder = r.next
+        }
+        return false
+    }
+
+    private func startPolling() {
+        if pollTimer != nil { return }
+        pollTimer = Timer.scheduledTimer(timeInterval: 0.35, target: self, selector: #selector(pollTick), userInfo: nil, repeats: true)
+        if changedObserver == nil {
+            changedObserver = DarwinObserver(name: Bridge.signal(Bridge.changedSignal)) { [weak self] in
+                self?.loadConfig()
+                self?.poll()
+            }
+        }
+    }
+
+    private func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        changedObserver = nil
+    }
+
+    @objc private func pollTick() {
+        poll()
+    }
+
+    /// Looks for finished text from the app and types it, once.
+    func poll() {
+        pollCount += 1
+        if pollCount % 8 == 0 { loadConfig() }
+        if let result = Bridge.readResult(), result.isFresh, result.id != defaults.string(forKey: "lastResultID") {
+            defaults.set(result.id, forKey: "lastResultID")
+            commitPinyinRaw()
+            proxy.insertText(result.text)
+            lastInsertCount = result.text.count
+            undoUntil = Date().addingTimeInterval(8)
+            waitingForApp = false
+            lastCorrection = nil
+            updateShiftForContext()
+            refreshSuggestions()
+        }
+        refreshStatus()
+    }
+
+    @objc private func undoInsert() {
+        guard lastInsertCount > 0 else { return }
+        for _ in 0..<lastInsertCount { proxy.deleteBackward() }
+        lastInsertCount = 0
+        undoUntil = Date.distantPast
+        refreshStatus()
+    }
+
+    private func flash(_ text: String, seconds: Double = 3) {
+        shownNote = text
+        noteUntil = Date().addingTimeInterval(seconds)
+        refreshStatus()
+    }
+
+    private func refreshStatus() {
+        let state = Bridge.readState()
+        let alive = state.isAlive
+        if waitingForApp && Date().timeIntervalSince(waitingSince) > 20 { waitingForApp = false }
+        if waitingForApp && alive && state.phase != .idle { waitingForApp = false }
+
+        var text = ""
+        var listening = false
+        var busy = false
+        if alive && state.phase == .listening {
+            text = "Listening… tap to stop"
+            listening = true
+        } else if alive && state.phase == .transcribing {
+            text = "Writing…"
+            busy = true
+        } else if Date() < noteUntil {
+            text = shownNote
+        } else if alive && state.phase == .error && !state.message.isEmpty {
+            text = state.message
+        } else if waitingForApp {
+            text = "Starting…"
+            busy = true
+        } else if Date() < undoUntil {
+            text = "Typed"
+        } else if alive && state.micReady {
+            text = "Mic ready"
+        } else {
+            text = "Tap the mic to dictate"
+        }
+        statusLabel.text = text
+        styleButton.setTitle(styleTitle, for: .normal)
+        micButton.backgroundColor = listening ? .systemRed : (busy ? .systemGray : .systemBlue)
+        micButton.setImage(UIImage(systemName: listening ? "stop.fill" : "mic.fill"), for: .normal)
+        micButton.accessibilityLabel = listening ? "Stop dictation" : "Dictate"
+        let active = listening || busy
+        if active != dictationActive {
+            dictationActive = active
+            refreshCandidates()
+        }
+        if pinyin.isEmpty && (suggestions.isEmpty || dictationActive) {
+            undoButton.isHidden = Date() > undoUntil
+        }
+    }
+}
+
+/// Empty space inside a key row, sized like a fraction of a key.
+final class GapView: UIView {
+    private let weight: CGFloat
+
+    init(weight: CGFloat) {
+        self.weight = weight
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: weight * 30, height: 42)
+    }
+}

@@ -1,0 +1,133 @@
+import UIKit
+
+enum Key: Equatable {
+    case char(String)
+    case shift
+    case backspace
+    case numbers
+    case symbols
+    case letters
+    case globe
+    case language
+    case space
+    case enter
+    case gap(CGFloat)
+
+    /// Relative width; a letter key is 1.
+    var weight: CGFloat {
+        switch self {
+        case .char: return 1
+        case .shift, .backspace: return 1.4
+        case .numbers, .symbols, .letters: return 1.4
+        case .globe, .language: return 1.2
+        case .space: return 4.4
+        case .enter: return 2.2
+        case .gap(let w): return w
+        }
+    }
+
+    var isSpecial: Bool {
+        switch self {
+        case .char, .space, .gap: return false
+        default: return true
+        }
+    }
+}
+
+enum KeyPage {
+    case letters
+    case numbers
+    case symbols
+}
+
+enum KeyLayouts {
+    private static func chars(_ s: String) -> [Key] {
+        s.split(separator: " ").map { Key.char(String($0)) }
+    }
+
+    static func rows(page: KeyPage, chinese: Bool, showGlobe: Bool) -> [[Key]] {
+        var bottom: [Key] = [page == .letters ? .numbers : .letters]
+        if showGlobe { bottom.append(.globe) }
+        bottom.append(.language)
+        bottom.append(.space)
+        bottom.append(.enter)
+        let punct = chinese ? "。 ， ？ ！ 、" : ". , ? ! '"
+        switch page {
+        case .letters:
+            return [
+                chars("q w e r t y u i o p"),
+                [.gap(0.5)] + chars("a s d f g h j k l") + [.gap(0.5)],
+                [.shift, .gap(0.2)] + chars("z x c v b n m") + [.gap(0.2), .backspace],
+                bottom
+            ]
+        case .numbers:
+            return [
+                chars("1 2 3 4 5 6 7 8 9 0"),
+                chars(chinese ? "- / ： ； （ ） ¥ & @ “" : "- / : ; ( ) $ & @ \""),
+                [.symbols, .gap(0.2)] + chars(punct) + [.gap(0.2), .backspace],
+                bottom
+            ]
+        case .symbols:
+            return [
+                chars("[ ] { } # % ^ * + ="),
+                chars(chinese ? "_ \\ | ~ 《 》 € £ ” •" : "_ \\ | ~ < > € £ ¥ •"),
+                [.numbers, .gap(0.2)] + chars(punct) + [.gap(0.2), .backspace],
+                bottom
+            ]
+        }
+    }
+}
+
+/// A single key. Its width comes from `weight` through the row's
+/// proportional layout.
+final class KeyButton: UIButton {
+    let key: Key
+
+    init(key: Key) {
+        self.key = key
+        super.init(frame: .zero)
+        layer.cornerRadius = 6
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.25
+        layer.shadowRadius = 0
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        titleLabel?.font = .systemFont(ofSize: 22)
+        titleLabel?.adjustsFontSizeToFitWidth = true
+        titleLabel?.minimumScaleFactor = 0.6
+        setTitleColor(.label, for: .normal)
+        tintColor = .label
+        isAccessibilityElement = true
+        accessibilityTraits = [.keyboardKey]
+        applyBaseColor()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: key.weight * 30, height: 42)
+    }
+
+    private static let normalColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : UIColor.white
+    }
+
+    private static let specialColor = UIColor { trait in
+        trait.userInterfaceStyle == .dark ? UIColor(white: 0.27, alpha: 1) : UIColor(red: 0.68, green: 0.70, blue: 0.74, alpha: 1)
+    }
+
+    var baseColor: UIColor {
+        key.isSpecial ? KeyButton.specialColor : KeyButton.normalColor
+    }
+
+    func applyBaseColor() {
+        backgroundColor = baseColor
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            backgroundColor = isHighlighted ? UIColor.systemGray2 : baseColor
+        }
+    }
+}

@@ -1,0 +1,118 @@
+# Xcode project definition. The .xcodeproj is generated from this file with
+# XcodeGen (https://github.com/yonaskolb/XcodeGen):  xcodegen generate
+name: SayLah
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: $(SL_VERSION)
+    CURRENT_PROJECT_VERSION: $(SL_BUILD)
+    DEVELOPMENT_TEAM: $(SL_TEAM_ID)
+    CODE_SIGN_STYLE: $(SL_SIGN_STYLE)
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: NO
+packages:
+  SayLahCore:
+    path: Packages/SayLahCore
+targets:
+  SayLah:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    dependencies:
+      - package: SayLahCore
+      - target: SayLahKeyboard
+    settings:
+      base:
+        PRODUCT_NAME: SayLah
+        PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID)
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/SayLah.entitlements
+        CODE_SIGN_IDENTITY: $(SL_SIGN_IDENTITY)
+        PROVISIONING_PROFILE_SPECIFIER: $(SL_APP_PROFILE)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  SayLahKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+      - path: Shared
+    dependencies:
+      - sdk: libsqlite3.tbd
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).keyboard
+        INFOPLIST_FILE: Keyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
+        CODE_SIGN_IDENTITY: $(SL_SIGN_IDENTITY)
+        PROVISIONING_PROFILE_SPECIFIER: $(SL_KEYBOARD_PROFILE)
+  # Runs inside the app in the simulator: the keyboard's typing logic, the
+  # Chinese dictionary, and the hand-off between keyboard and app.
+  SayLahTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: Keyboard
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+          - PrivacyInfo.xcprivacy
+      - path: Shared
+    dependencies:
+      - target: SayLah
+      - sdk: libsqlite3.tbd
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: $(TEST_HOST)
+  SayLahUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: SayLah
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SayLah
+schemes:
+  SayLah:
+    build:
+      targets:
+        SayLah: all
+        SayLahTests: [test]
+        SayLahUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      # The in-app tests use a stand-in microphone and Gemini reply.
+      environmentVariables:
+        SAYLAH_UITEST: "1"
+        SAYLAH_FAKE: "1"
+      targets:
+        - SayLahTests
+        - SayLahUITests
+    archive:
+      config: Release

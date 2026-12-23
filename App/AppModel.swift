@@ -1,0 +1,405 @@
+import Foundation
+import SayLahCore
+import SwiftUI
+import UIKit
+
+/// The app's single source of truth. Views read from here and call its methods.
+@MainActor
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+
+    let store: FileStore
+    let gemini: GeminiClient
+    private(set) lazy var dictation = DictationController(model: self)
+
+    @Published private(set) var settings: AppSettings
+    @Published private(set) var history: [HistoryEntry]
+    @Published private(set) var corrections: [Correction]
+    @Published private(set) var samples: [VoiceSample]
+    @Published private(set) var hasKey: Bool
+    @Published private(set) var models: [String] = []
+    @Published var toast: String?
+    /// Problems shown next to the control that caused them (a passing message is easy to miss).
+    @Published var keyProblem = ""
+    @Published var modelsProblem = ""
+    @Published var showListening = false
+    @Published var selectedTab = 0
+
+    // Accuracy check
+    @Published private(set) var checkRunning = false
+    @Published private(set) var checkDone = 0
+    @Published private(set) var checkTotal = 0
+    @Published private(set) var checkNote = ""
+    @Published private(set) var checkSummary: CheckSummary?
+    private var checkTask: Task<Void, Never>?
+
+    static var isUITest: Bool { TestSupport.isUITest }
+
+    private init() {
+        let fm = FileManager.default
+        let base: URL
+        if AppModel.isUITest {
+            base = fm.temporaryDirectory.appendingPathComponent("saylah-uitest-\(UUID().uuidString)", isDirectory: true)
+        } else {
+            let support = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)) ?? fm.temporaryDirectory
+            base = support.appendingPathComponent("SayLah", isDirectory: true)
+        }
+        let st = FileStore(dir: base)
+        store = st
+        #if DEBUG
+        let transport: HTTPTransport = TestSupport.fake ? FakeGeminiTransport() : URLSessionTransport()
+        #else
+        let transport: HTTPTransport = URLSessionTransport()
+        #endif
+        gemini = GeminiClient(transport: transport, base: st.settings.apiBase)
+        settings = st.settings
+        history = st.history
+        corrections = st.corrections
+        samples = st.samples
+        hasKey = TestSupport.fake ? true : (AppModel.isUITest ? false : !Keychain.readKey().isEmpty)
+        checkSummary = st.lastCheck()
+        syncKeyboardConfig()
+    }
+
+    // MARK: settings
+
+    func update(_ change: (inout AppSettings) -> Void) {
+        let before = settings
+        store.update(change)
+        settings = store.settings
+        if before.historyDays != settings.historyDays {
+            store.pruneHistory()
+            history = store.history
+        }
+        if before.apiBase != settings.apiBase {
+            let base = settings.apiBase
+            Task { await gemini.setBase(base) }
+        }
+        if before.keepMicMinutes != settings.keepMicMinutes && settings.keepMicMinutes == 0 {
+            dictation.shutdownMic()
+        }
+        syncKeyboardConfig()
+    }
+
+    func binding<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+        Binding(get: { self.settings[keyPath: keyPath] }, set: { value in self.update { $0[keyPath: keyPath] = value } })
+    }
+
+    func syncKeyboardConfig() {
+        var c = Bridge.Config()
+        c.ready = settings.consentAccepted
+        c.hasKey = hasKey
+        c.defaultStyle = settings.defaultStyle.rawValue
+        c.trailingSpace = settings.trailingSpace
+        c.sounds = settings.sounds
+        c.autocorrect = settings.autocorrect
+        c.keyHaptics = settings.keyHaptics
+        // The user's own words first, then the built-in Singlish spellings.
+        c.words = Array(corrections.map { $0.meant }.filter { !$0.isEmpty }.prefix(300)) + Singlish.terms.map { $0.spelling }
+        Bridge.writeConfig(c)
+        Signal.post(Bridge.signal(Bridge.changedSignal))
+    }
+
+    func say(_ message: String) {
+        toast = message
+        // The message disappears by itself, so read it out for VoiceOver users.
+        UIAccessibility.post(notification: .announcement, argument: message)
+        let shown = message
+        Task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if self.toast == shown { self.toast = nil }
+        }
+    }
+
+    // MARK: key and models
+
+    func saveKey(_ key: String) {
+        if Keychain.saveKey(key) {
+            hasKey = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            keyProblem = ""
+            modelsProblem = ""
+            syncKeyboardConfig()
+            dictation.clearError()
+            say(hasKey ? "Key saved" : "Key removed")
+        } else {
+            keyProblem = "The key could not be saved to this iPhone's Keychain. Restart the iPhone and try again."
+        }
+    }
+
+    func loadModels() async {
+        do {
+            let list = try await gemini.listModels(apiKey: Keychain.readKey())
+            models = list
+            modelsProblem = ""
+            say("\(list.count) models available on your key")
+        } catch {
+            modelsProblem = error.localizedDescription
+        }
+    }
+
+    func modelChoices(including current: String, allowNone: Bool) -> [String] {
+        var out = models
+        if !current.isEmpty && !out.contains(current) { out.insert(current, at: 0) }
+        if allowNone { out.insert("", at: 0) }
+        return out
+    }
+
+    // MARK: history and words
+
+    func recordDictation(_ entry: HistoryEntry) {
+        store.addHistory(entry)
+        history = store.history
+    }
+
+    func deleteHistory(_ id: String) {
+        store.deleteHistory(id: id)
+        history = store.history
+    }
+
+    func clearHistory() {
+        store.clearHistory()
+        history = store.history
+    }
+
+    func saveCorrection(_ c: Correction) -> Bool {
+        let ok = store.saveCorrection(c) != nil
+        corrections = store.corrections
+        syncKeyboardConfig()
+        return ok
+    }
+
+    func deleteCorrection(_ id: String) {
+        store.deleteCorrection(id: id)
+        corrections = store.corrections
+        syncKeyboardConfig()
+    }
+
+    /// Fixing a word in History: updates that entry and remembers the fix.
+    func fix(entryID: String, heard: String, meant: String, note: String, always: Bool) -> Bool {
+        let c = Correction(heard: heard, meant: meant, note: note, always: always)
+        guard saveCorrection(c) else { return false }
+        if !c.heard.isEmpty {
+            let once = [Correction(heard: c.heard, meant: c.meant, always: true)]
+            store.updateHistory(id: entryID) { e in
+                e.finalText = TextRules.applyAlways(e.finalText, corrections: once)
+                e.transcript = TextRules.applyAlways(e.transcript, corrections: once)
+            }
+            history = store.history
+        }
+        return true
+    }
+
+    // MARK: voice samples
+
+    var sentences: [String] {
+        settings.customSentences + Sentences.builtIn
+    }
+
+    func importSentences(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), data.count <= 1_048_576 else {
+            say("Could not read that file (use a text file under 1 MB).")
+            return
+        }
+        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        let lines = TextRules.sentences(fromFile: text)
+        var merged = settings.customSentences
+        var added = 0
+        for l in lines where !merged.contains(l) && merged.count < 500 {
+            merged.append(l)
+            added += 1
+        }
+        update { $0.customSentences = merged }
+        say(added > 0 ? "\(added) sentences added" : "No new sentences found")
+    }
+
+    func addSample(text: String, wav: Data, seconds: Double, peak: Float) -> String? {
+        if seconds < 0.6 { return "That was too short. Read the whole sentence." }
+        if seconds > 30 { return "Keep each practice sentence under 30 seconds." }
+        if peak < 0.004 { return "The microphone picked up no sound." }
+        guard store.addSample(text: text, wav: wav, durationSec: seconds) != nil else { return "Could not save the recording." }
+        samples = store.samples
+        return nil
+    }
+
+    func setSampleUse(_ id: String, _ use: Bool) {
+        store.updateSample(id: id) { $0.use = use }
+        samples = store.samples
+    }
+
+    func deleteSample(_ id: String) {
+        store.deleteSample(id: id)
+        samples = store.samples
+    }
+
+    func deleteAllSamples() {
+        store.deleteAllSamples()
+        samples = store.samples
+    }
+
+    // MARK: accuracy check
+
+    func cancelCheck() {
+        checkTask?.cancel()
+    }
+
+    /// Runs each practice recording through Gemini twice: on its own, and
+    /// with the other recordings as examples (never its own, which would
+    /// simply hand Gemini the answer).
+    func runCheck(limit: Int, model modelName: String, gapSeconds: Double = 6.5) {
+        if checkRunning { return }
+        let key = Keychain.readKey()
+        let usable = Array(store.samples.filter { $0.use }.prefix(max(2, limit)))
+        if key.isEmpty { checkNote = "Add your Gemini API key in Settings first."; return }
+        if usable.count < 2 { checkNote = "Record at least 2 practice sentences first."; return }
+        let s = settings
+        let corrections = store.corrections
+        var plain = Prompt.Options()
+        plain.level = .verbatim
+        plain.chineseScript = s.chineseScript
+        plain.numbersAsWords = true
+        var trained = plain
+        trained.profile = s.profile
+        trained.corrections = corrections
+        let plainSystem = Prompt.systemInstruction(plain)
+        let trainedSystem = Prompt.systemInstruction(trained)
+        let name = modelName.isEmpty ? s.model : modelName
+        // The pause keeps a real key inside Gemini's free per-minute limit.
+        let gap = TestSupport.fake ? 0.05 : gapSeconds
+
+        checkRunning = true
+        checkDone = 0
+        checkTotal = usable.count * 2
+        checkNote = "Starting…"
+        checkTask = Task { [weak self] in
+            guard let self = self else { return }
+            var rows: [CheckRow] = []
+            var stopped = ""
+
+            @MainActor func ask(_ system: String, _ parts: [Prompt.Part]) async throws -> String {
+                var attempt = 0
+                while true {
+                    try Task.checkCancellation()
+                    do {
+                        return try await self.gemini.generateOnce(apiKey: key, model: name, system: system, parts: parts, thinking: s.thinking).transcript
+                    } catch let e as GeminiError {
+                        attempt += 1
+                        if e.kind == .quota && !e.daily && attempt < 3 {
+                            let wait = min(70, max(e.retryAfterSec, 20))
+                            self.checkNote = "Gemini asked to slow down. Waiting \(wait) seconds."
+                            try await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
+                            continue
+                        }
+                        if (e.kind == .busy || e.kind == .timeout) && attempt < 3 {
+                            try await Task.sleep(nanoseconds: 4_000_000_000)
+                            continue
+                        }
+                        throw e
+                    }
+                }
+            }
+
+            do {
+                for sample in usable {
+                    try Task.checkCancellation()
+                    guard let data = self.store.sampleData(sample.id) else { continue }
+                    let audio = data.base64EncodedString()
+                    var row = CheckRow(id: sample.id, text: sample.text)
+                    let baseText = try await ask(plainSystem, Prompt.userParts(audioBase64: audio, references: []))
+                    let base = Score.errorRate(reference: sample.text, hypothesis: baseText)
+                    row.base = CheckRow.Arm(text: baseText, errors: base.errors, tokens: base.refTokens, fixes: Score.suggestCorrections(base.ops))
+                    self.checkDone += 1
+                    self.checkNote = "\(self.checkDone) of \(self.checkTotal) done"
+                    try await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+
+                    let refs = self.store.pickSamples(count: max(1, s.sampleCount), excluding: sample.id)
+                    let tunedRaw = try await ask(trainedSystem, Prompt.userParts(audioBase64: audio, references: refs))
+                    let tunedText = TextRules.applyAlways(tunedRaw, corrections: corrections)
+                    let tuned = Score.errorRate(reference: sample.text, hypothesis: tunedText)
+                    row.tuned = CheckRow.Arm(text: tunedText, errors: tuned.errors, tokens: tuned.refTokens, fixes: Score.suggestCorrections(tuned.ops))
+                    rows.append(row)
+                    self.store.updateSample(id: sample.id) { $0.baselineErr = base.rate; $0.tunedErr = tuned.rate }
+                    self.samples = self.store.samples
+                    self.checkDone += 1
+                    self.checkNote = "\(self.checkDone) of \(self.checkTotal) done"
+                    self.checkSummary = CheckSummary(model: name, rows: rows)
+                    try await Task.sleep(nanoseconds: UInt64(gap * 1_000_000_000))
+                }
+            } catch is CancellationError {
+                stopped = "Cancelled"
+            } catch {
+                stopped = error.localizedDescription
+            }
+            let summary = CheckSummary(model: name, rows: rows, stopped: stopped)
+            if summary.sentences > 0 {
+                self.store.saveCheck(summary)
+                self.checkSummary = summary
+            }
+            self.checkNote = stopped
+            self.checkRunning = false
+        }
+    }
+
+    // MARK: links and setup
+
+    /// The keyboard (or a Shortcut) opened the app: saylah://dictate?style=work
+    func handle(url: URL) {
+        guard url.scheme == Bridge.urlScheme else { return }
+        if url.host == "dictate" {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let style = items.first(where: { $0.name == "style" })?.value.flatMap { WritingStyle(rawValue: $0) }
+            startFromOutside(style: style)
+        }
+    }
+
+    func startFromOutside(style: WritingStyle?) {
+        guard settings.onboardingDone else { return }
+        // Being opened by a link or a Shortcut means the app is on screen,
+        // even if the scene has not finished reporting it yet.
+        dictation.appBecameActive()
+        showListening = true
+        Task { await dictation.start(style: style, source: .keyboard) }
+    }
+
+    #if DEBUG
+    /// Test builds only: skips the first-run screens.
+    func finishSetupForTests() {
+        update {
+            $0.consentAccepted = true
+            $0.onboardingDone = true
+        }
+    }
+    #endif
+
+    var keyboardAdded: Bool {
+        guard let id = Bundle.main.bundleIdentifier else { return false }
+        let list = (UserDefaults.standard.object(forKey: "AppleKeyboards") as? [String]) ?? []
+        return list.contains { $0.hasPrefix(id + ".") }
+    }
+
+    func openSystemSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+
+    func deleteEverything() {
+        cancelCheck()
+        dictation.cancel()
+        dictation.shutdownMic()
+        store.wipeAll()
+        Keychain.saveKey("")
+        FolderSaver.clearFolder()
+        Bridge.clearResult()
+        hasKey = false
+        settings = store.settings
+        history = store.history
+        corrections = store.corrections
+        samples = store.samples
+        checkSummary = nil
+        checkNote = ""
+        keyProblem = ""
+        modelsProblem = ""
+        models = []
+        syncKeyboardConfig()
+    }
+}

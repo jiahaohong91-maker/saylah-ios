@@ -1,0 +1,28 @@
+// The few values that identify YOUR copy of the app. Change them here once.
+// (In this file "//" starts a comment, which is why the web address below
+// is written with $() in the middle.)
+
+// Must be unique on the App Store. Use a domain you control, reversed.
+SL_BUNDLE_ID = com.example.saylah
+
+// Your 10-character Apple Developer Team ID. Leave empty for simulator builds;
+// the TestFlight workflow fills it in from a GitHub secret.
+SL_TEAM_ID =
+
+// Version shown to users, and the build number (must go up with every upload;
+// the TestFlight workflow sets it automatically).
+SL_VERSION = 0.1.0
+SL_BUILD = 1
+
+// Where you host docs/privacy-policy.md. Required by Apple.
+SL_PRIVACY_URL = https:/$()/example.com/saylah/privacy
+
+// The private link the keyboard uses to open the app.
+SL_URL_SCHEME = saylah
+
+// Signing. Leave these as they are: Xcode on a Mac signs automatically, and
+// the TestFlight workflow fills in its own values.
+SL_SIGN_STYLE = Automatic
+SL_SIGN_IDENTITY = Apple Development
+SL_APP_PROFILE =
+SL_KEYBOARD_PROFILE =

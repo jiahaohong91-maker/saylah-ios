@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Collects recordings for the Singapore accent test.
+
+  accent_samples.py download <folder>   real Singaporean speakers, no key needed
+  accent_samples.py synth <folder>      Singlish sentences in a synthetic voice
+                                        (needs GEMINI_API_KEY; best effort)
+
+"download" fetches a few recordings from IMDA's National Speech Corpus, the
+Singapore government's collection of local English speech, as published in
+the examples of the AudioBench leaderboard on Hugging Face. They are fetched
+when the test runs and are not stored in this repository.
+
+Both commands add to <folder>/manifest.json, which the AccentCheck tool reads.
+"""
+import base64
+import io
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+import wave
+
+SPACE = ("https://huggingface.co/spaces/AudioLLMs/AudioBench-Leaderboard-Extend/resolve/"
+         "9d76dc26e95b529a4aa4bacad70c9088e34e7486/examples/ASR/")
+PARTS = [
+    ("IMDA-Part1-ASR-Test", "Read sentences"),
+    ("IMDA-Part2-ASR-Test", "Read sentences with local names"),
+    ("IMDA-Part3-ASR-Test", "Conversation"),
+    ("IMDA-Part4-ASR-Test", "Conversation, mixed languages"),
+    ("IMDA-Part5-ASR-Test", "Debate and finance talk"),
+    ("IMDA-Part6-ASR-Test", "Call-centre style"),
+]
+
+# Sentences built around the words to test. "words" are sent as My words,
+# the way a user would have taught them; "expect" must come back.
+SYNTHETIC = [
+    {"text": "Alamak, I left my wallet at home. Pai seh, can you pay first?", "expect": ["Alamak", "Pai Seh"]},
+    {"text": "Kor Kor, later you fetch me from school can or not?", "expect": ["Kor Kor"]},
+    {"text": "Wa lao eh, the queue so long, wait until sian already.", "expect": ["Wa Lao Eh", "sian"]},
+    {"text": "Please lah, don't be like that, just help me this one time.", "expect": ["lah"]},
+    {"text": "Aiyah, never mind lor, we tabao and eat at home.", "expect": ["Aiyah", "lor", "tabao"]},
+    {"text": "Eh, you all go makan never jio me, bo jio sia.", "expect": ["makan", "bo jio", "sia"]},
+    {"text": "The laksa at that kopitiam damn shiok, die die must try.", "expect": ["kopitiam", "shiok"]},
+    {"text": "Devi, tonight no need to cook, we tabao chicken rice.", "words": ["Devi"], "expect": ["Devi", "tabao"]},
+    {"text": "这个报价我觉得太贵了, can we nego a bit more?", "expect": []},
+    {"text": "Tomorrow morning I got a call with the China team, so 我们下午再谈.", "expect": []},
+]
+
+
+def load_manifest(folder):
+    path = os.path.join(folder, "manifest.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf8") as f:
+            return json.load(f)
+    return []
+
+
+def save_manifest(folder, items):
+    with open(os.path.join(folder, "manifest.json"), "w", encoding="utf8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=1)
+
+
+def fetch(url, headers=None, body=None, timeout=120):
+    req = urllib.request.Request(url, data=body, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def clean_reference(text):
+    """NSC transcripts mark noises and particles; keep only the words."""
+    text = re.sub(r"\((ppb|ppc|ppl|ppo)\)", " ", text, flags=re.I)
+    text = re.sub(r"<(unk|fil|spk|non|s|z|nen)/?>", " ", text, flags=re.I)
+    text = re.sub(r"</?[a-z]+>", " ", text, flags=re.I)          # <mandarin>..</mandarin> keeps its words
+    text = re.sub(r"[\[\]()!#*_~]", " ", text)                    # [oh], (um), !wah, #name#
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def wav_seconds(data):
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            return w.getnframes() / float(w.getframerate()), w.getframerate(), w.getnchannels()
+    except (wave.Error, EOFError):
+        return 0.0, 0, 0
+
+
+def download(folder):
+    import pyarrow as pa
+    items = [i for i in load_manifest(folder) if not i["file"].startswith("nsc-")]
+    total = 0
+    for part, label in PARTS:
+        url = SPACE + part + "/data-00000-of-00001.arrow"
+        try:
+            raw = fetch(url)
+            table = pa.ipc.open_stream(io.BytesIO(raw)).read_all()
+        except Exception as e:  # one part missing should not stop the others
+            print(f"{part}: could not be read ({type(e).__name__}: {e})")
+            continue
+        rows = table.to_pylist()
+        kept = 0
+        for n, row in enumerate(rows):
+            audio = ((row.get("context") or {}).get("audio") or {})
+            data = audio.get("bytes")
+            said = ((row.get("answer") or {}).get("text") or "")
+            if not data or not said:
+                continue
+            seconds, rate, channels = wav_seconds(data)
+            if seconds < 1 or seconds > 75:
+                continue
+            reference = clean_reference(said)
+            # A long recording with only a few words written down is not a usable reference.
+            if not reference or len(reference.split()) < seconds / 2.5:
+                continue
+            name = f"nsc-{part.split('-')[1].lower()}-{n}.wav"
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+            items.append({"file": name, "text": reference, "source": f"Real Singaporean speakers: {label}"})
+            print(f"{name}  {seconds:5.1f} s  {rate} Hz x{channels}  {reference[:110]}")
+            kept += 1
+            if kept >= 3:
+                break
+        total += kept
+        if kept == 0:
+            print(f"{part}: no usable recording (columns: {table.column_names})")
+    save_manifest(folder, items)
+    print(f"\n{total} real recordings ready")
+    if total == 0:
+        sys.exit(1)
+
+
+def gemini(path, key, body=None):
+    url = "https://generativelanguage.googleapis.com/v1beta/" + path
+    headers = {"x-goog-api-key": key}
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
+    try:
+        return json.loads(fetch(url, headers, data))
+    except urllib.error.HTTPError as e:
+        try:
+            message = json.loads(e.read().decode(errors="replace")).get("error", {}).get("message", "")
+        except ValueError:
+            message = ""
+        raise RuntimeError(f"Gemini answered {e.code}: {message[:200]}")
+
+
+def synth(folder):
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        print("GEMINI_API_KEY is not set; skipping the synthetic sentences.")
+        return
+    names = []
+    for m in gemini("models?pageSize=1000", key).get("models", []):
+        name = m.get("name", "").replace("models/", "")
+        if "tts" in name.lower() and "generateContent" in m.get("supportedGenerationMethods", []):
+            names.append(name)
+    if not names:
+        print("This key has no speech-making model; skipping the synthetic sentences.")
+        return
+    flash = sorted(n for n in names if "flash" in n.lower())
+    model = (flash or sorted(names))[-1]
+    print("making speech with", model)
+    items = [i for i in load_manifest(folder) if not i["file"].startswith("synthetic-")]
+    made = 0
+    for n, sentence in enumerate(SYNTHETIC):
+        prompt = ("Say this the way a Singaporean would say it to a friend, in a natural Singapore English (Singlish) accent, "
+                  "at a normal chatting pace. Say the Mandarin parts in Mandarin: " + sentence["text"])
+        body = {"contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseModalities": ["AUDIO"],
+                                     "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Kore"}}}}}
+        try:
+            reply = gemini(f"models/{model}:generateContent", key, body)
+            part = None
+            for p in reply["candidates"][0]["content"]["parts"]:
+                part = p.get("inlineData") or p.get("inline_data") or part
+            if not part:
+                raise RuntimeError("no audio in the reply")
+            mime = part.get("mimeType") or part.get("mime_type") or ""
+            pcm = base64.b64decode(part["data"])
+            name = f"synthetic-{n + 1}.wav"
+            path = os.path.join(folder, name)
+            if "wav" in mime.lower():
+                with open(path, "wb") as f:
+                    f.write(pcm)
+            else:
+                rate = int((re.search(r"rate=(\d+)", mime) or [0, "24000"])[1])
+                with wave.open(path, "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(rate)
+                    w.writeframes(pcm)
+            item = {"file": name, "text": sentence["text"], "source": "Synthetic voice asked to speak Singlish",
+                    "expect": sentence.get("expect", [])}
+            if sentence.get("words"):
+                item["words"] = sentence["words"]
+            items.append(item)
+            made += 1
+            print(f"{name}  {sentence['text']}")
+        except Exception as e:
+            print(f"sentence {n + 1}: could not be made ({e})")
+            if made == 0 and n >= 1:
+                print("Stopping: speech-making is not working with this key or model.")
+                break
+    save_manifest(folder, items)
+    print(f"\n{made} synthetic recordings ready")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] not in ("download", "synth"):
+        print(__doc__)
+        sys.exit(2)
+    os.makedirs(sys.argv[2], exist_ok=True)
+    (download if sys.argv[1] == "download" else synth)(sys.argv[2])

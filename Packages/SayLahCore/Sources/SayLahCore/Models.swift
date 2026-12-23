@@ -1,0 +1,239 @@
+import Foundation
+
+public enum TidyLevel: String, Codable, CaseIterable, Sendable {
+    case verbatim, clean, condense
+
+    public var label: String {
+        switch self {
+        case .verbatim: return "Exact words"
+        case .clean: return "Clean up"
+        case .condense: return "Clean up + shorten rambling"
+        }
+    }
+}
+
+public enum WritingStyle: String, Codable, CaseIterable, Sendable {
+    case casual, work, neutral
+
+    public var label: String {
+        switch self {
+        case .casual: return "Casual chat"
+        case .work: return "Work"
+        case .neutral: return "Leave as spoken"
+        }
+    }
+
+    public var short: String {
+        switch self {
+        case .casual: return "Chat"
+        case .work: return "Work"
+        case .neutral: return "As said"
+        }
+    }
+}
+
+public enum ChineseScript: String, Codable, CaseIterable, Sendable {
+    case simplified, traditional, pinyin
+
+    public var label: String {
+        switch self {
+        case .simplified: return "Simplified characters (简体)"
+        case .traditional: return "Traditional characters (繁體)"
+        case .pinyin: return "Pinyin, e.g. baobei"
+        }
+    }
+}
+
+public struct Correction: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var heard: String
+    public var meant: String
+    public var note: String
+    public var always: Bool
+
+    public init(id: String = UUID().uuidString, heard: String = "", meant: String, note: String = "", always: Bool = false) {
+        self.id = id
+        self.heard = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.meant = meant.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.always = always
+    }
+}
+
+public struct HistoryEntry: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var ts: Date
+    public var style: WritingStyle
+    public var level: TidyLevel
+    public var transcript: String
+    public var finalText: String
+    public var durationSec: Double
+    public var model: String
+    public var samplesUsed: Int
+    public var truncated: Bool
+    public var source: String
+
+    public init(id: String = UUID().uuidString, ts: Date = Date(), style: WritingStyle, level: TidyLevel, transcript: String, finalText: String,
+                durationSec: Double = 0, model: String = "", samplesUsed: Int = 0, truncated: Bool = false, source: String = "app") {
+        self.id = id
+        self.ts = ts
+        self.style = style
+        self.level = level
+        self.transcript = transcript
+        self.finalText = finalText
+        self.durationSec = durationSec
+        self.model = model
+        self.samplesUsed = samplesUsed
+        self.truncated = truncated
+        self.source = source
+    }
+}
+
+public struct VoiceSample: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var text: String
+    public var durationSec: Double
+    public var createdAt: Date
+    public var use: Bool
+    public var baselineErr: Double?
+    public var tunedErr: Double?
+
+    public init(id: String = UUID().uuidString, text: String, durationSec: Double, createdAt: Date = Date(), use: Bool = true) {
+        self.id = id
+        self.text = text
+        self.durationSec = durationSec
+        self.createdAt = createdAt
+        self.use = use
+    }
+}
+
+/// Everything the user can change. Every field has a default and decoding
+/// tolerates missing keys, so settings saved by an older version still load.
+public struct AppSettings: Codable, Equatable, Sendable {
+    public var model = "gemini-3.8-flash"
+    public var backupModel = "gemini-3.6-flash"
+    public var thinking = "low"
+    public var tidy: TidyLevel = .clean
+    public var condenseMinWords = 60
+    public var chineseScript: ChineseScript = .simplified
+    public var profile = ""
+    public var defaultStyle: WritingStyle = .neutral
+    public var workStandardEnglish = true
+    public var useSamples = true
+    public var sampleCount = 8
+    public var maxSeconds = 240
+    public var keepMicMinutes = 3
+    public var copyToClipboard = true
+    public var trailingSpace = true
+    public var sounds = true
+    public var autocorrect = true
+    public var keyHaptics = true
+    public var saveToFolder = false
+    public var saveOriginal = false
+    public var historyDays = 90
+    public var customSentences: [String] = []
+    public var consentAccepted = false
+    public var onboardingDone = false
+    public var apiBase = ""
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case model, backupModel, thinking, tidy, condenseMinWords, chineseScript, profile, defaultStyle, workStandardEnglish
+        case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
+        case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
+        case autocorrect, keyHaptics
+    }
+
+    public init(from decoder: Decoder) throws {
+        let d = AppSettings()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        model = (try? c.decodeIfPresent(String.self, forKey: .model)) ?? d.model
+        backupModel = (try? c.decodeIfPresent(String.self, forKey: .backupModel)) ?? d.backupModel
+        thinking = (try? c.decodeIfPresent(String.self, forKey: .thinking)) ?? d.thinking
+        tidy = (try? c.decodeIfPresent(TidyLevel.self, forKey: .tidy)) ?? d.tidy
+        condenseMinWords = (try? c.decodeIfPresent(Int.self, forKey: .condenseMinWords)) ?? d.condenseMinWords
+        chineseScript = (try? c.decodeIfPresent(ChineseScript.self, forKey: .chineseScript)) ?? d.chineseScript
+        profile = (try? c.decodeIfPresent(String.self, forKey: .profile)) ?? d.profile
+        defaultStyle = (try? c.decodeIfPresent(WritingStyle.self, forKey: .defaultStyle)) ?? d.defaultStyle
+        workStandardEnglish = (try? c.decodeIfPresent(Bool.self, forKey: .workStandardEnglish)) ?? d.workStandardEnglish
+        useSamples = (try? c.decodeIfPresent(Bool.self, forKey: .useSamples)) ?? d.useSamples
+        sampleCount = (try? c.decodeIfPresent(Int.self, forKey: .sampleCount)) ?? d.sampleCount
+        maxSeconds = (try? c.decodeIfPresent(Int.self, forKey: .maxSeconds)) ?? d.maxSeconds
+        keepMicMinutes = (try? c.decodeIfPresent(Int.self, forKey: .keepMicMinutes)) ?? d.keepMicMinutes
+        copyToClipboard = (try? c.decodeIfPresent(Bool.self, forKey: .copyToClipboard)) ?? d.copyToClipboard
+        trailingSpace = (try? c.decodeIfPresent(Bool.self, forKey: .trailingSpace)) ?? d.trailingSpace
+        sounds = (try? c.decodeIfPresent(Bool.self, forKey: .sounds)) ?? d.sounds
+        autocorrect = (try? c.decodeIfPresent(Bool.self, forKey: .autocorrect)) ?? d.autocorrect
+        keyHaptics = (try? c.decodeIfPresent(Bool.self, forKey: .keyHaptics)) ?? d.keyHaptics
+        saveToFolder = (try? c.decodeIfPresent(Bool.self, forKey: .saveToFolder)) ?? d.saveToFolder
+        saveOriginal = (try? c.decodeIfPresent(Bool.self, forKey: .saveOriginal)) ?? d.saveOriginal
+        historyDays = (try? c.decodeIfPresent(Int.self, forKey: .historyDays)) ?? d.historyDays
+        customSentences = (try? c.decodeIfPresent([String].self, forKey: .customSentences)) ?? d.customSentences
+        consentAccepted = (try? c.decodeIfPresent(Bool.self, forKey: .consentAccepted)) ?? d.consentAccepted
+        onboardingDone = (try? c.decodeIfPresent(Bool.self, forKey: .onboardingDone)) ?? d.onboardingDone
+        apiBase = (try? c.decodeIfPresent(String.self, forKey: .apiBase)) ?? d.apiBase
+    }
+}
+
+public struct CheckRow: Codable, Identifiable, Equatable, Sendable {
+    public struct Arm: Codable, Equatable, Sendable {
+        public var text: String
+        public var errors: Int
+        public var tokens: Int
+        public var fixes: [Fix]
+
+        public init(text: String, errors: Int, tokens: Int, fixes: [Fix]) {
+            self.text = text
+            self.errors = errors
+            self.tokens = tokens
+            self.fixes = fixes
+        }
+    }
+
+    public struct Fix: Codable, Equatable, Hashable, Sendable {
+        public var heard: String
+        public var meant: String
+
+        public init(heard: String, meant: String) {
+            self.heard = heard
+            self.meant = meant
+        }
+    }
+
+    public var id: String
+    public var text: String
+    public var base: Arm?
+    public var tuned: Arm?
+
+    public init(id: String, text: String, base: Arm? = nil, tuned: Arm? = nil) {
+        self.id = id
+        self.text = text
+        self.base = base
+        self.tuned = tuned
+    }
+}
+
+public struct CheckSummary: Codable, Equatable, Sendable {
+    public var at: Date
+    public var model: String
+    public var sentences: Int
+    public var baseRate: Double
+    public var tunedRate: Double
+    public var stopped: String
+    public var rows: [CheckRow]
+
+    public init(at: Date = Date(), model: String, rows: [CheckRow], stopped: String = "") {
+        self.at = at
+        self.model = model
+        self.rows = rows
+        self.stopped = stopped
+        let full = rows.filter { $0.base != nil && $0.tuned != nil }
+        self.sentences = full.count
+        let tokens = full.reduce(0) { $0 + ($1.base?.tokens ?? 0) }
+        let baseErrors = full.reduce(0) { $0 + ($1.base?.errors ?? 0) }
+        let tunedErrors = full.reduce(0) { $0 + ($1.tuned?.errors ?? 0) }
+        self.baseRate = tokens > 0 ? Double(baseErrors) / Double(tokens) : 0
+        self.tunedRate = tokens > 0 ? Double(tunedErrors) / Double(tokens) : 0
+    }
+}

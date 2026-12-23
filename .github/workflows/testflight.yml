@@ -1,0 +1,126 @@
+name: Upload to TestFlight
+
+# Run by hand from the Actions tab once the five secrets listed in README.md
+# are set. Builds a signed release and uploads it to App Store Connect, where
+# it appears under TestFlight after Apple finishes processing it.
+#
+# Signing needs nothing but the App Store Connect API key: each run makes its
+# own distribution certificate and provisioning profiles (Tools/asc_signing.py)
+# and removes the ones the previous run made.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version shown to testers (for example 0.1.0). Leave empty to use Config/Shared.xcconfig."
+        required: false
+        default: ""
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
+      PRIVACY_URL: ${{ vars.PRIVACY_URL }}
+      VERSION_INPUT: ${{ inputs.version }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the secrets are set
+        run: |
+          missing=""
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 TEAM_ID BUNDLE_ID; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then echo "Missing secrets:$missing (see README.md)"; exit 1; fi
+          if [ -z "$PRIVACY_URL" ]; then echo "The PRIVACY_URL variable is not set (see README.md). Apple needs a working privacy policy link."; exit 1; fi
+          if [ "$BUNDLE_ID" = "com.example.saylah" ]; then echo "APP_BUNDLE_ID is still the example value. Choose your own (README step 3)."; exit 1; fi
+      - name: Engine unit tests
+        run: swift test --package-path Packages/SayLahCore
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Prepare signing
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyjwt cryptography
+          export KEYCHAIN_PASSWORD="$(uuidgen)"
+          "$RUNNER_TEMP/venv/bin/python" Tools/asc_signing.py "$RUNNER_TEMP/signing"
+      - name: Archive
+        run: |
+          set -o pipefail
+          EXTRA=()
+          if [[ "$VERSION_INPUT" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then EXTRA+=("SL_VERSION=$VERSION_INPUT"); fi
+          xcodebuild archive \
+            -project SayLah.xcodeproj -scheme SayLah -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/SayLah.xcarchive" \
+            SL_BUNDLE_ID="$BUNDLE_ID" SL_TEAM_ID="$TEAM_ID" SL_BUILD="$BUILD_NUMBER" \
+            SL_PRIVACY_URL="$PRIVACY_URL" \
+            SL_SIGN_STYLE=Manual SL_SIGN_IDENTITY="Apple Distribution" \
+            SL_APP_PROFILE="$APP_PROFILE" SL_KEYBOARD_PROFILE="$KEYBOARD_PROFILE" \
+            "${EXTRA[@]}" \
+            2>&1 | tee archive.log | grep -E "(error|\*\* )" || true
+          grep -q "\*\* ARCHIVE SUCCEEDED \*\*" archive.log
+      - name: Show archive errors
+        if: failure()
+        run: |
+          grep -n -E "error:|rovisioning|No profiles|Signing" -A3 archive.log | head -200 || true
+      - name: Check the archived app
+        run: |
+          APP="$RUNNER_TEMP/SayLah.xcarchive/Products/Applications/SayLah.app"
+          python3 Tools/check_app_bundle.py "$APP"
+          echo "--- what the app and keyboard are allowed to do"
+          codesign -d --entitlements - --xml "$APP" 2>/dev/null | plutil -p - || true
+          codesign -d --entitlements - --xml "$APP/PlugIns/SayLahKeyboard.appex" 2>/dev/null | plutil -p - || true
+          codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q "group.$BUNDLE_ID"
+          codesign -d --entitlements - --xml "$APP/PlugIns/SayLahKeyboard.appex" 2>/dev/null | grep -q "group.$BUNDLE_ID"
+      - name: Upload to App Store Connect
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key><string>${APP_PROFILE}</string>
+              <key>${BUNDLE_ID}.keyboard</key><string>${KEYBOARD_PROFILE}</string>
+            </dict>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/SayLah.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee upload.log | tail -60
+          grep -q "\*\* EXPORT SUCCEEDED \*\*" upload.log
+          echo "Uploaded build $BUILD_NUMBER. It appears in App Store Connect > TestFlight after Apple finishes processing it (usually 10 to 30 minutes)."
+      - name: Remove signing files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/asc"
+          if [ -n "$SIGNING_KEYCHAIN" ]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi
+          rm -rf "$RUNNER_TEMP/signing"

@@ -1,0 +1,14 @@
+.DS_Store
+*.xcodeproj
+xcuserdata/
+DerivedData/
+build/
+.build/
+*.xcresult
+*.log
+*.p8
+Config/Local.xcconfig
+__pycache__/
+build-release/
+raw/
+shots/
