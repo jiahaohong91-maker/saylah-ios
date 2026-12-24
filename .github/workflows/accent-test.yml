@@ -10,9 +10,15 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: "Gemini model to test. Leave empty for the app's default."
+        description: "Gemini model to test. Leave empty for the app's smart model order."
         required: false
         default: ""
+      set:
+        description: "Which recordings: all, or only the change-of-mind sentences."
+        required: false
+        default: "all"
+        type: choice
+        options: ["all", "change-of-mind"]
   push:
     branches-ignore: [ci-screenshots]
     paths:
@@ -34,6 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Download recordings of Singaporean speakers
+        if: inputs.set != 'change-of-mind'
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow
@@ -54,8 +61,12 @@ jobs:
             echo "present=no" >> "$GITHUB_OUTPUT"
             echo "No GEMINI_API_KEY secret is saved, so nothing was sent to Gemini. Add it under Settings > Secrets and variables > Actions, then run this workflow again." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Make change-of-mind sentences in a computer voice
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg > /dev/null
+          python3 Tools/accent_samples.py change-of-mind "$RUNNER_TEMP/samples"
       - name: Make Singlish test sentences in a synthetic voice
-        if: steps.key.outputs.present == 'yes'
+        if: steps.key.outputs.present == 'yes' && inputs.set != 'change-of-mind'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |

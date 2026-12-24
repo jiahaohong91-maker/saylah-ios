@@ -218,9 +218,41 @@ def synth(folder):
     print(f"\n{made} synthetic recordings ready")
 
 
+# Sentences where the speaker takes something back. "typed" must be in what
+# SayLah would type and "not_typed" must not, when the tidy-up level is Clean up.
+CHANGE_OF_MIND = [
+    {"text": "Let's meet on Thursday, no wait, Friday.", "typed": ["Friday"], "not_typed": ["Thursday"]},
+    {"text": "Please buy two packets of milk, sorry, I mean three packets.", "typed": ["three"], "not_typed": ["two"]},
+    {"text": "Send the report to Michael, actually no, send it to Sarah.", "typed": ["Sarah"], "not_typed": ["Michael"]},
+]
+
+
+def change_of_mind(folder):
+    """Speaks the change-of-mind sentences with the espeak-ng computer voice
+    (no Gemini needed, and no accent: this only tests the tidy-up logic)."""
+    import subprocess
+    items = [i for i in load_manifest(folder) if not i["file"].startswith("mind-")]
+    for n, sentence in enumerate(CHANGE_OF_MIND):
+        name = "mind-%d.wav" % (n + 1)
+        raw = os.path.join(folder, "raw-" + name)
+        try:
+            subprocess.run(["espeak-ng", "-v", "en-us", "-s", "150", "-w", raw, sentence["text"]], check=True)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", raw, "-ar", "16000", "-ac", "1",
+                            "-c:a", "pcm_s16le", os.path.join(folder, name)], check=True)
+            os.remove(raw)
+        except (OSError, subprocess.CalledProcessError) as e:
+            print("sentence %d: could not be spoken (%s)" % (n + 1, e))
+            continue
+        items.append({"file": name, "text": sentence["text"], "source": "Changing your mind mid-sentence (computer voice)",
+                      "typed": sentence["typed"], "not_typed": sentence["not_typed"]})
+        print(name, "", sentence["text"])
+    save_manifest(folder, items)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("download", "synth"):
+    commands = {"download": download, "synth": synth, "change-of-mind": change_of_mind}
+    if len(sys.argv) != 3 or sys.argv[1] not in commands:
         print(__doc__)
         sys.exit(2)
     os.makedirs(sys.argv[2], exist_ok=True)
-    (download if sys.argv[1] == "download" else synth)(sys.argv[2])
+    commands[sys.argv[1]](sys.argv[2])

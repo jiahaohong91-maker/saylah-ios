@@ -17,6 +17,10 @@ struct Clip: Decodable {
     var words: [String]?
     /// Words that should appear in the result, in any accepted spelling.
     var expect: [String]?
+    /// Words the tidied text must contain, and must not contain: for
+    /// sentences where the speaker changes their mind.
+    var typed: [String]?
+    var not_typed: [String]?
 }
 
 struct Outcome {
@@ -27,6 +31,8 @@ struct Outcome {
     var errors = 0
     var tokens = 0
     var missing: [String] = []
+    /// For change-of-mind sentences: what was wrong with the tidied text, or nil if it was right.
+    var mindProblem: String?
     var problem = ""
 }
 
@@ -69,7 +75,7 @@ let chosen = (environment["SAYLAH_MODEL"] ?? "").trimmingCharacters(in: .whitesp
 // One model, or several separated by commas: the next one is used when the
 // one before is over its limit, busy or unknown.
 let named = chosen.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-let models = named.isEmpty ? [defaults.model, defaults.backupModel] : named
+let models = named.isEmpty ? ModelPlan.chosen(defaults) : named
 
 guard let manifest = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
       let listed = try? JSONDecoder().decode([Clip].self, from: manifest), !listed.isEmpty else {
@@ -77,7 +83,8 @@ guard let manifest = try? Data(contentsOf: folder.appendingPathComponent("manife
 }
 // The Singlish sentences go first: a free key allows few requests a day, and
 // these are the ones that test the word list.
-let clips = listed.filter { !($0.expect ?? []).isEmpty } + listed.filter { ($0.expect ?? []).isEmpty }
+let special = listed.filter { !($0.typed ?? []).isEmpty } + listed.filter { ($0.typed ?? []).isEmpty && !($0.expect ?? []).isEmpty }
+let clips = special + listed.filter { ($0.typed ?? []).isEmpty && ($0.expect ?? []).isEmpty }
 
 let client = GeminiClient()
 var outcomes: [Outcome] = []
@@ -96,7 +103,8 @@ for (index, clip) in clips.enumerated() {
         var options = Prompt.Options()
         options.level = .clean
         options.style = .casual
-        options.numbersAsWords = true
+        // Spelled-out numbers make the word counts fair; change-of-mind sentences are judged as the app would type them.
+        options.numbersAsWords = (clip.typed ?? []).isEmpty
         options.corrections = (clip.words ?? []).map { Correction(meant: $0) }
         let system = Prompt.systemInstruction(options)
         let parts = Prompt.userParts(audioBase64: audio.base64EncodedString(), references: [])
@@ -127,6 +135,16 @@ for (index, clip) in clips.enumerated() {
             outcome.tokens = score.refTokens
             let got = tokens(r.transcript)
             outcome.missing = (clip.expect ?? []).filter { !contains(got, tokens($0)) }
+            if !(clip.typed ?? []).isEmpty || !(clip.not_typed ?? []).isEmpty {
+                let typedText = r.finalText.lowercased()
+                let absent = (clip.typed ?? []).filter { !typedText.contains($0.lowercased()) }
+                let leftIn = (clip.not_typed ?? []).filter { typedText.contains($0.lowercased()) }
+                var notes: [String] = []
+                if !absent.isEmpty { notes.append("missing \(absent.joined(separator: ", "))") }
+                if !leftIn.isEmpty { notes.append("still has \(leftIn.joined(separator: ", "))") }
+                outcome.mindProblem = notes.isEmpty ? nil : notes.joined(separator: "; ")
+                if notes.isEmpty { outcome.mindProblem = "" }
+            }
         }
     } catch let error as GeminiError {
         outcome.problem = error.localizedDescription
@@ -146,6 +164,9 @@ for (index, clip) in clips.enumerated() {
         say("  wrong:  \(outcome.errors) of \(outcome.tokens) words (\(percent(outcome.errors, outcome.tokens))) · answered by \(outcome.model)")
         if !(clip.expect ?? []).isEmpty {
             say(outcome.missing.isEmpty ? "  Singlish words: all recognised" : "  Singlish words missed: \(outcome.missing.joined(separator: ", "))")
+        }
+        if let mind = outcome.mindProblem {
+            say(mind.isEmpty ? "  Change of mind: handled, only the corrected version was typed" : "  Change of mind NOT handled: \(mind)")
         }
     } else {
         say("  FAILED: \(outcome.problem)")
@@ -177,6 +198,11 @@ if !expected.isEmpty {
     summary += "Singlish words recognised: \(expected.count - missed.count) of \(expected.count)."
     if !missed.isEmpty { summary += " Missed: \(missed.joined(separator: ", "))." }
     summary += "\n\n"
+}
+let minds = done.filter { $0.mindProblem != nil }
+if !minds.isEmpty {
+    let good = minds.filter { $0.mindProblem == "" }.count
+    summary += "Changing your mind mid-sentence: \(good) of \(minds.count) typed only the corrected version.\n\n"
 }
 summary += "The reference transcripts follow each source's own writing conventions, so read the percentages as a rough guide and the side-by-side lines in the log as the real evidence.\n"
 let failed = outcomes.filter { !$0.problem.isEmpty }
