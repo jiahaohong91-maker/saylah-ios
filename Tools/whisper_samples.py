@@ -14,6 +14,7 @@ is given as its starting hint, which is how an app would bias it.
 """
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -31,6 +32,14 @@ def simplified(text):
         return text
 
 
+def sound(path):
+    """The recording as 16 kHz mono samples between -1 and 1."""
+    import numpy
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", path, "-ar", "16000", "-ac", "1", "-f", "s16le", "-"],
+                         check=True, capture_output=True).stdout
+    return numpy.frombuffer(raw, dtype=numpy.int16).astype(numpy.float32) / 32768.0
+
+
 def main(folder):
     from faster_whisper import WhisperModel
     path = os.path.join(folder, "manifest.json")
@@ -42,7 +51,7 @@ def main(folder):
         print(f"\n=== Whisper {size} (loaded in {time.time() - began:.0f} s) ===")
         for item in items:
             try:
-                segments, info = model.transcribe(os.path.join(folder, item["file"]), beam_size=5, initial_prompt=HINT,
+                segments, info = model.transcribe(sound(os.path.join(folder, item["file"])), beam_size=5, initial_prompt=HINT,
                                                   condition_on_previous_text=False)
                 heard = simplified(" ".join(s.text.strip() for s in segments).strip())
                 item[field] = heard
@@ -55,6 +64,9 @@ def main(folder):
         del model
     with open(path, "w", encoding="utf8") as f:
         json.dump(items, f, ensure_ascii=False, indent=1)
+    if not any(item.get("whisper_turbo") for item in items):
+        print("\nWhisper heard nothing in any recording: something is wrong with the test itself.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

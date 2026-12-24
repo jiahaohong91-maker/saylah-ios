@@ -4,8 +4,8 @@
   accent_samples.py download <folder>   real Singaporean speakers, no key needed
   accent_samples.py synth <folder>      Singlish sentences in a synthetic voice
                                         (needs GEMINI_API_KEY; best effort)
-  accent_samples.py mixed <folder>      real speakers mixing Mandarin and English,
-                                        where the same collection has them
+  accent_samples.py mixed <folder>      real speakers mixing Mandarin and English
+                                        mid-sentence (the ASCEND collection)
 
 "download" fetches a few recordings from IMDA's National Speech Corpus, the
 Singapore government's collection of local English speech, as published in
@@ -251,54 +251,51 @@ def change_of_mind(folder):
     save_manifest(folder, items)
 
 
-def mixed(folder):
-    """Adds real recordings of people mixing Mandarin and English, where the
-    same collection has them (the SEAME sets, recorded in Singapore and Malaysia)."""
-    import pyarrow as pa
-    revision = SPACE.split("/resolve/")[1].split("/")[0]
-    listing = ("https://huggingface.co/api/spaces/AudioLLMs/AudioBench-Leaderboard-Extend/tree/"
-               + revision + "/examples/ASR")
+ASCEND = "https://huggingface.co/datasets/CAiRE/ASCEND/resolve/main/"
+ASCEND_LIST = "https://huggingface.co/api/datasets/CAiRE/ASCEND/tree/main/main"
+
+
+def mixed(folder, limit=8):
+    """Adds real recordings of people switching between Mandarin and English
+    mid-sentence, from ASCEND (spontaneous conversation recorded in Hong Kong,
+    CC BY-SA 4.0, https://huggingface.co/datasets/CAiRE/ASCEND). The speakers
+    are not Singaporean; what these test is the mixing of the two languages.
+    Fetched when the test runs and not stored in this repository."""
+    import pyarrow.parquet as pq
     try:
-        names = [os.path.basename(e["path"]) for e in json.loads(fetch(listing)) if e.get("type") == "directory"]
+        files = [e["path"] for e in json.loads(fetch(ASCEND_LIST)) if os.path.basename(e["path"]).startswith("test-")]
+        table = pq.read_table(io.BytesIO(fetch(ASCEND + sorted(files)[0], timeout=600)))
     except Exception as e:
-        print(f"The list of recordings could not be read ({type(e).__name__}: {e})")
+        print(f"The mixed-language recordings could not be fetched ({type(e).__name__}: {e})")
         return
-    print("Sets in the collection:", ", ".join(sorted(names)))
-    wanted = [n for n in names if re.search(r"seame|code.?switch|mixed|mandarin.?english", n, re.I)]
     items = [i for i in load_manifest(folder) if not i["file"].startswith("mix-")]
-    total = 0
-    for part in sorted(wanted):
-        try:
-            table = pa.ipc.open_stream(io.BytesIO(fetch(SPACE + part + "/data-00000-of-00001.arrow"))).read_all()
-        except Exception as e:
-            print(f"{part}: could not be read ({type(e).__name__}: {e})")
+    rows = table.to_pylist()
+    print(f"ASCEND test set: {len(rows)} recordings; columns {table.column_names}")
+    usable = []
+    for n, row in enumerate(rows):
+        data = (row.get("audio") or {}).get("bytes")
+        said = clean_reference(row.get("transcription") or "")
+        words = re.findall(r"[\u4e00-\u9fff]|[A-Za-z0-9']+", said)
+        chinese = [w for w in words if re.match(r"[\u4e00-\u9fff]", w)]
+        english = len(words) - len(chinese)
+        if not data or row.get("language") != "mixed":
             continue
-        kept = 0
-        for n, row in enumerate(table.to_pylist()):
-            audio = ((row.get("context") or {}).get("audio") or {})
-            data = audio.get("bytes")
-            said = clean_reference(((row.get("answer") or {}).get("text") or ""))
-            if not data or not said:
-                continue
-            seconds, rate, channels = wav_seconds(data)
-            words = re.findall(r"[\u4e00-\u9fff]|[A-Za-z0-9']+", said)
-            chinese = [w for w in words if re.match(r"[\u4e00-\u9fff]", w)]
-            # Only recordings that really mix the two languages, with a usable reference.
-            if seconds < 2 or seconds > 40 or len(words) < seconds / 1.2 or not chinese or len(chinese) == len(words):
-                continue
-            name = f"mix-{re.sub(r'[^a-z0-9]+', '-', part.lower()).strip('-')}-{n}.wav"
-            with open(os.path.join(folder, name), "wb") as f:
-                f.write(data)
-            items.append({"file": name, "text": said, "source": "Real speakers mixing Mandarin and English"})
-            print(f"{name}  {seconds:5.1f} s  {rate} Hz x{channels}  {said[:110]}")
-            kept += 1
-            if kept >= 4:
-                break
-        total += kept
-        if kept == 0:
-            print(f"{part}: no usable recording (columns: {table.column_names}; {table.num_rows} rows)")
+        seconds, rate, channels = wav_seconds(data)
+        # A full sentence with a real share of both languages.
+        if 4 <= seconds <= 14 and len(chinese) >= 4 and english >= 2 and len(words) >= seconds * 1.5:
+            usable.append((n, row, data, said, seconds, rate, channels))
+    # Spread the choice across the set, so it is not one speaker or one conversation.
+    step = max(1, len(usable) // limit)
+    kept = 0
+    for n, row, data, said, seconds, rate, channels in usable[::step][:limit]:
+        name = f"mix-{n}.wav"
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(data)
+        items.append({"file": name, "text": said, "source": "Real speakers mixing Mandarin and English (not Singaporean)"})
+        print(f"{name}  {seconds:5.1f} s  {rate} Hz x{channels}  speaker {row.get('original_speaker_id')}  {said[:110]}")
+        kept += 1
     save_manifest(folder, items)
-    print(f"\n{total} mixed-language recordings ready")
+    print(f"\n{kept} mixed-language recordings ready (of {len(usable)} usable)")
 
 
 if __name__ == "__main__":
