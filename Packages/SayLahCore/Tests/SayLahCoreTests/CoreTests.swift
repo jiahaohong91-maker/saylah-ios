@@ -231,6 +231,11 @@ final class GeminiTests: XCTestCase {
         let daily = await kind([.init(status: 429, body: ["error": ["message": "limit: GenerateRequestsPerDayPerProjectPerModel-FreeTier"]])], models: ["a"])
         XCTAssertEqual(daily.0?.kind, .quota)
         XCTAssertEqual(daily.0?.daily, true)
+        // Google also words the daily limit this way, with underscores.
+        let dailyToo = await kind([.init(status: 429, body: ["error": ["message": "Quota exceeded for metric: generativelanguage.googleapis.com/generate_requests_per_model_per_day, limit: 100"]])], models: ["a"])
+        XCTAssertEqual(dailyToo.0?.daily, true)
+        let minute = await kind([.init(status: 429, body: ["error": ["message": "Quota exceeded for metric: generate_requests_per_model_per_minute"]])], models: ["a"])
+        XCTAssertEqual(minute.0?.daily, false, "a per-minute limit is not a daily one")
         let odd = await kind([.init(status: 400, body: ["error": ["message": "Audio is too long"]])], models: ["a"])
         XCTAssertEqual(odd.0?.kind, .bad)
         XCTAssertTrue(odd.0?.message.contains("Audio is too long") ?? false)

@@ -154,7 +154,7 @@ public actor GeminiClient {
             var all = msg
             if let d = try? JSONSerialization.data(withJSONObject: err, options: []), let s = String(data: d, encoding: .utf8) { all = s }
             let lower = all.lowercased()
-            let daily = lower.contains("perday") || lower.contains("per day") || lower.contains("daily")
+            let daily = lower.contains("perday") || lower.contains("per day") || lower.contains("per_day") || lower.contains("daily")
             return GeminiError(.quota, daily ? "The free daily quota for this model is used up." : "Too many requests just now. Gemini asked to slow down.",
                                detail: msg, retryAfterSec: retry, daily: daily)
         }
