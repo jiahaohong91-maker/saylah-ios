@@ -1,0 +1,153 @@
+import Foundation
+
+/// Turns one recording into the text to type, choosing who listens.
+///
+/// Gemini's most accurate models hear well but allow few free requests a
+/// day. When they are used up, or Gemini cannot be reached, something else
+/// listens and Gemini (a Flash-Lite model, with its large allowance) only
+/// tidies the words into the text to type:
+///
+///   1. Whisper on the phone, where it can run and the settings allow it;
+///   2. otherwise the text Gemini's streaming model settled while the
+///      person was speaking (live text), when there is any;
+///   3. otherwise Gemini hears the recording, with whichever model is left.
+///
+/// The app and the keyboard both write up through here.
+public enum WriteUp {
+    public enum Listener: String, Sendable {
+        /// Gemini heard the recording itself.
+        case gemini
+        /// Whisper on the phone heard it.
+        case onDevice
+        /// Gemini's streaming model heard it while it was spoken.
+        case liveText
+    }
+
+    public struct Outcome: Sendable {
+        /// The exact words.
+        public var transcript: String
+        /// The text to type.
+        public var finalText: String
+        /// Who produced it, for History ("whisper-large-v3-turbo + gemini-3.5-flash-lite").
+        public var model: String
+        public var truncated = false
+        /// Models that answered that their free daily limit is used up.
+        public var dailyLimited: [String] = []
+        public var listener: Listener
+        /// False when the words are as heard, because the tidy-up could not be done.
+        public var tidied = true
+        /// Why the tidy-up or Gemini's own hearing failed, when it did.
+        public var problem = ""
+
+        public init(transcript: String, finalText: String, model: String, listener: Listener) {
+            self.transcript = transcript
+            self.finalText = finalText
+            self.model = model
+            self.listener = listener
+        }
+    }
+
+    /// Name shown in History for the speech model on the phone.
+    public static let onDeviceName = "whisper-large-v3-turbo"
+
+    /// Whisper writes one language per recording and can mistake Singapore
+    /// English for Malay or Indonesian (seen in testing). The speaker uses
+    /// English and Mandarin, so anything it takes for a Chinese language is
+    /// written as Mandarin and everything else as English.
+    public static func onDeviceLanguage(detected: String) -> String {
+        ["zh", "yue"].contains(detected.lowercased()) ? "zh" : "en"
+    }
+
+    private static func words(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// - Parameters:
+    ///   - system: the instructions for Gemini (who the speaker is, the tidy-up rules).
+    ///   - audioParts: the request that sends the recording itself.
+    ///   - onDevice: runs Whisper on the recording; nil where it cannot be used.
+    ///   - liveText: the text settled by the streaming model for this recording; nil if there was none.
+    public static func run(client: GeminiClient, apiKey: String, settings: AppSettings, limits: ModelLimits,
+                           system: String, audioParts: [Prompt.Part],
+                           onDevice: (@Sendable () async throws -> String)? = nil,
+                           liveText: (@Sendable () async -> String)? = nil,
+                           now: Date = Date()) async throws -> Outcome {
+        var limited: [String] = []
+        func note(_ models: [String]) {
+            for m in models where !limited.contains(m) { limited.append(m) }
+        }
+
+        /// Gemini is given the words, not the sound, and returns them tidied.
+        func tidy(_ heard: String, by listener: Listener, named name: String) async -> Outcome {
+            do {
+                let r = try await client.generate(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
+                                                  system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking)
+                note(r.dailyLimited)
+                // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
+                let final = words(r.finalText).isEmpty ? heard : r.finalText
+                var out = Outcome(transcript: words(r.transcript).isEmpty ? heard : r.transcript, finalText: final,
+                                  model: "\(name) + \(r.model)", listener: listener)
+                out.truncated = r.truncated
+                out.dailyLimited = limited
+                return out
+            } catch {
+                if let problem = error as? GeminiError { note(problem.dailyLimited) }
+                var out = Outcome(transcript: heard, finalText: heard, model: name, listener: listener)
+                out.tidied = false
+                out.problem = error.localizedDescription
+                out.dailyLimited = limited
+                return out
+            }
+        }
+
+        let bestOut = ModelPlan.bestModelsOut(settings, limits: limits, now: now)
+        var triedOnDevice = false
+
+        // 1. Whisper on the phone, when the settings ask for it.
+        if let onDevice = onDevice, settings.onDevice == .always || (settings.onDevice == .fallback && bestOut) {
+            triedOnDevice = true
+            if let heard = try? await onDevice(), !words(heard).isEmpty {
+                return await tidy(words(heard), by: .onDevice, named: onDeviceName)
+            }
+        }
+
+        // 2. The best models are used up: the streaming model already heard this, and it hears about as well.
+        if bestOut, let liveText = liveText {
+            let heard = words(await liveText())
+            if !heard.isEmpty { return await tidy(heard, by: .liveText, named: LiveText.model) }
+        }
+
+        // 3. Gemini hears the recording.
+        do {
+            let r = try await client.generate(apiKey: apiKey, models: ModelPlan.order(settings, limits: limits, now: now),
+                                              system: system, parts: audioParts, thinking: settings.thinking)
+            note(r.dailyLimited)
+            var out = Outcome(transcript: r.transcript, finalText: r.finalText, model: r.model, listener: .gemini)
+            out.truncated = r.truncated
+            out.dailyLimited = limited
+            return out
+        } catch {
+            if let problem = error as? GeminiError { note(problem.dailyLimited) }
+            // 4. Gemini could not (no signal, every model used up). Use what else heard it, rather than lose the words.
+            if let onDevice = onDevice, !triedOnDevice, settings.onDevice != .off,
+               let heard = try? await onDevice(), !words(heard).isEmpty {
+                return await tidy(words(heard), by: .onDevice, named: onDeviceName)
+            }
+            if let liveText = liveText {
+                let heard = words(await liveText())
+                if !heard.isEmpty {
+                    var out = Outcome(transcript: heard, finalText: heard, model: LiveText.model, listener: .liveText)
+                    out.tidied = false
+                    out.problem = error.localizedDescription
+                    out.dailyLimited = limited
+                    return out
+                }
+            }
+            if var problem = error as? GeminiError {
+                problem.dailyLimited = limited
+                throw problem
+            }
+            throw error
+        }
+    }
+}

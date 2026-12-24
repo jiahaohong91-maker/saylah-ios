@@ -48,6 +48,32 @@ public enum ModelPlan {
         return open.isEmpty ? all : open
     }
 
+    /// The models that hear best: the top two of the smart order, or the
+    /// chosen main model when the smart order is off.
+    public static func best(_ s: AppSettings) -> [String] {
+        s.smartModels ? Array(smartChain.prefix(2)) : [s.model].filter { !$0.isEmpty }
+    }
+
+    /// True when every one of the models that hear best is over its free
+    /// daily limit: the moment a different listener is worth using.
+    public static func bestModelsOut(_ s: AppSettings, limits: ModelLimits, now: Date = Date()) -> Bool {
+        let top = best(s)
+        return !top.isEmpty && top.allSatisfy { limits.isLimited($0, now: now) }
+    }
+
+    /// The models to tidy text with (no sound to hear): the Flash-Lite ones
+    /// first, since tidying is easy work and they have by far the larger
+    /// free allowance, then the others. Ones over their limit are skipped.
+    public static func tidyOrder(_ s: AppSettings, limits: ModelLimits, now: Date = Date()) -> [String] {
+        var all: [String] = []
+        let known = smartChain + chosen(s)
+        for m in known.filter({ $0.contains("lite") }) + known.filter({ !$0.contains("lite") }) where !m.isEmpty && !all.contains(m) {
+            all.append(m)
+        }
+        let open = all.filter { !limits.isLimited($0, now: now) }
+        return open.isEmpty ? all : open
+    }
+
     /// Google resets free daily limits at midnight Pacific time.
     public static func nextReset(after now: Date) -> Date {
         var calendar = Calendar(identifier: .gregorian)

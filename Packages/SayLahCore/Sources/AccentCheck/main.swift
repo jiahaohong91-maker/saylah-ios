@@ -94,9 +94,9 @@ func percent(_ errors: Int, _ total: Int) -> String {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count >= 2 else { stop("usage: AccentCheck <folder with manifest.json>") }
-let folder = URL(fileURLWithPath: arguments[1], isDirectory: true)
 let environment = ProcessInfo.processInfo.environment
+guard arguments.count >= 2 || environment["SAYLAH_SHAPES"] == "1" else { stop("usage: AccentCheck <folder with manifest.json>") }
+let folder = URL(fileURLWithPath: arguments.count >= 2 ? arguments[1] : ".", isDirectory: true)
 let apiKey = (environment["GEMINI_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 guard !apiKey.isEmpty else { stop("GEMINI_API_KEY is not set.") }
 
@@ -106,6 +106,98 @@ let chosen = (environment["SAYLAH_MODEL"] ?? "").trimmingCharacters(in: .whitesp
 // one before is over its limit, busy or unknown.
 let named = chosen.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
 let models = named.isEmpty ? ModelPlan.chosen(defaults) : named
+
+// SAYLAH_SHAPES=1: does Gemini lay the words out properly when it is given
+// text instead of sound (as it is after Whisper or the live text listened)?
+// A spoken list, two topics, a long-winded message, mixed languages, a change
+// of mind and a short message go through the app's own instructions.
+if environment["SAYLAH_SHAPES"] == "1" {
+    struct Shape {
+        var name: String
+        var level: TidyLevel
+        var said: String
+        var wants: String
+        var check: (String) -> Bool
+    }
+    func lines(_ text: String) -> [String] {
+        text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+    func numbered(_ text: String, _ count: Int) -> Bool {
+        let all = lines(text)
+        return (1...count).allSatisfy { n in all.contains { $0.hasPrefix("\(n). ") || $0.hasPrefix("\(n)) ") } }
+    }
+    let rambling = "so i was thinking about the dinner on saturday right and i think we should probably start a bit later because you know "
+        + "devi can only reach at about seven thirty she told me she can only come at seven thirty so maybe we start later like seven thirty "
+        + "instead of seven and then the other thing is the budget i think two hundred dollars is enough for the food i mean we dont need "
+        + "more than that two hundred should be okay for everything and ya so basically start at seven thirty and budget two hundred "
+        + "thats what i think lah and also someone needs to book the table can you book the table please"
+    let shapes: [Shape] = [
+        Shape(name: "A spoken list of three", level: .clean,
+              said: "ok so for the proposal there are three parts to it number one we need to confirm the pricing with the vendor number two we need to get the timeline from the product team and number three legal has to review the contract before we send it out",
+              wants: "a lead-in line, then 1. 2. 3. on their own lines",
+              check: { numbered($0, 3) && !(lines($0).first ?? "").hasPrefix("1") }),
+        Shape(name: "Two separate topics", level: .clean,
+              said: "hi team quick update on the delivery the shipment arrived on time yesterday and everything was checked this morning so no issues there on a separate note the office will be closed next monday for the public holiday so if you need anything signed please send it to me by friday",
+              wants: "two paragraphs with a blank line between",
+              check: { $0.contains("\n\n") && !numbered($0, 2) }),
+        Shape(name: "Long-winded, set to shorten", level: .condense, said: rambling,
+              wants: "clearly shorter, still with 7:30, $200, Devi and the request to book the table",
+              check: { out in
+                  let lower = out.lowercased()
+                  return Double(out.count) < Double(rambling.count) * 0.7 && (lower.contains("7:30") || lower.contains("7.30") || lower.contains("seven thirty"))
+                      && lower.contains("200") && lower.contains("devi") && lower.contains("book")
+              }),
+        Shape(name: "A list in mixed Mandarin and English", level: .clean,
+              said: "我们现在有两个问题 number one 价钱太贵了 number two delivery 太慢 客户一直在 complain",
+              wants: "1. and 2. on their own lines, Mandarin left in Chinese characters",
+              check: { numbered($0, 2) && $0.contains("价钱") && $0.lowercased().contains("delivery") }),
+        Shape(name: "A change of mind", level: .clean,
+              said: "lets meet on thursday no wait friday at ten in the morning",
+              wants: "only Friday",
+              check: { $0.lowercased().contains("friday") && !$0.lowercased().contains("thursday") }),
+        Shape(name: "A short plain message", level: .clean,
+              said: "can you send me the file later thanks",
+              wants: "one line, not turned into a list or paragraphs",
+              check: { !$0.contains("\n") && !numbered($0, 1) && $0.lowercased().contains("file") })
+    ]
+    let tidyModels = named.isEmpty ? ModelPlan.tidyOrder(defaults, limits: ModelLimits()) : named
+    let shapeClient = GeminiClient()
+    say("Laying out text with \(tidyModels.joined(separator: ", then ")). Gemini is given words, not sound.\n")
+    var summary = "## Lists, paragraphs and long-winded speech, from text\n\n| Case | Wanted | Result | Model |\n|---|---|---|---|\n"
+    var good = 0
+    var answered = 0
+    for shape in shapes {
+        var options = Prompt.Options()
+        options.level = shape.level
+        options.style = .neutral
+        options.corrections = [Correction(meant: "Devi")]
+        say("\(shape.name)")
+        say("  given:  \(shape.said)")
+        do {
+            let r = try await ask(shapeClient, key: apiKey, models: tidyModels, system: Prompt.systemInstruction(options),
+                                  parts: Prompt.userParts(heardText: shape.said), thinking: defaults.thinking)
+            answered += 1
+            let ok = shape.check(r.finalText)
+            if ok { good += 1 }
+            say("  typed:")
+            for line in r.finalText.components(separatedBy: "\n") { say("    | \(line)") }
+            say("  wanted: \(shape.wants) -> \(ok ? "yes" : "NO") · \(r.model)\n")
+            summary += "| \(shape.name) | \(shape.wants) | \(ok ? "yes" : "NO") | \(r.model) |\n"
+        } catch {
+            say("  FAILED: \(error.localizedDescription)\n")
+            summary += "| \(shape.name) | \(shape.wants) | failed: \(error.localizedDescription) | |\n"
+        }
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+    }
+    summary += "\n\(good) of \(shapes.count) came out in the wanted shape.\n"
+    say(summary)
+    if let path = environment["GITHUB_STEP_SUMMARY"], let handle = FileHandle(forWritingAtPath: path) {
+        handle.seekToEndOfFile()
+        handle.write(Data(summary.utf8))
+        handle.closeFile()
+    }
+    exit(answered == 0 ? 1 : 0)
+}
 
 guard let manifest = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
       let listed = try? JSONDecoder().decode([Clip].self, from: manifest), !listed.isEmpty else {

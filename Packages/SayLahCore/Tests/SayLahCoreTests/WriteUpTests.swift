@@ -1,0 +1,172 @@
+import XCTest
+@testable import SayLahCore
+
+/// Who listens to a recording, and what is typed when things go wrong.
+final class WriteUpTests: XCTestCase {
+    private let daily: [String: Any] = ["error": ["status": "RESOURCE_EXHAUSTED",
+                                                  "message": "Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier"]]
+    private let audio = Prompt.userParts(audioBase64: "QUJD", references: [])
+
+    private func answer(_ transcript: String, _ final: String) -> FakeTransport.Step {
+        let json = (try? JSONSerialization.data(withJSONObject: ["transcript": transcript, "final": final])) ?? Data()
+        return .init(status: 200, body: okBody(String(data: json, encoding: .utf8) ?? "{}"))
+    }
+
+    /// The model each request went to, and whether it carried sound.
+    private func sent(_ t: FakeTransport) -> [(model: String, sound: Bool)] {
+        zip(t.requests, t.bodies()).map { request, body in
+            let path = request.url?.path ?? ""
+            let model = path.components(separatedBy: "/models/").last?.components(separatedBy: ":").first ?? ""
+            let parts = ((body["contents"] as? [[String: Any]])?.first?["parts"] as? [[String: Any]]) ?? []
+            return (model, parts.contains { $0["inline_data"] != nil })
+        }
+    }
+
+    private func bestOut(_ now: Date) -> ModelLimits {
+        var limits = ModelLimits()
+        limits.mark(["gemini-3.8-flash", "gemini-3.6-flash"], now: now)
+        return limits
+    }
+
+    func testWhoHearsBestAndWhoTidies() {
+        let now = Date()
+        let s = AppSettings()
+        XCTAssertEqual(s.onDevice, .fallback, "Whisper is the fallback by default (once its model is downloaded)")
+        XCTAssertEqual(ModelPlan.best(s), ["gemini-3.8-flash", "gemini-3.6-flash"])
+        XCTAssertFalse(ModelPlan.bestModelsOut(s, limits: ModelLimits(), now: now))
+        var one = ModelLimits()
+        one.mark(["gemini-3.8-flash"], now: now)
+        XCTAssertFalse(ModelPlan.bestModelsOut(s, limits: one, now: now), "one good model is still left")
+        XCTAssertTrue(ModelPlan.bestModelsOut(s, limits: bestOut(now), now: now))
+        XCTAssertFalse(ModelPlan.bestModelsOut(s, limits: bestOut(now), now: now.addingTimeInterval(2 * 86400)), "the limits reset")
+
+        XCTAssertEqual(ModelPlan.tidyOrder(s, limits: ModelLimits(), now: now).prefix(2), ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+                       "tidying text goes to the models with the large allowance")
+        var lite = ModelLimits()
+        lite.mark(["gemini-3.5-flash-lite"], now: now)
+        XCTAssertEqual(ModelPlan.tidyOrder(s, limits: lite, now: now).first, "gemini-3.1-flash-lite")
+
+        var own = AppSettings()
+        own.smartModels = false
+        own.model = "my-model"
+        XCTAssertEqual(ModelPlan.best(own), ["my-model"])
+
+        XCTAssertEqual(WriteUp.onDeviceLanguage(detected: "en"), "en")
+        XCTAssertEqual(WriteUp.onDeviceLanguage(detected: "zh"), "zh")
+        XCTAssertEqual(WriteUp.onDeviceLanguage(detected: "yue"), "zh", "Cantonese is written as Mandarin, the language this speaker uses")
+        XCTAssertEqual(WriteUp.onDeviceLanguage(detected: "ms"), "en", "Singapore English taken for Malay is still English")
+        XCTAssertEqual(WriteUp.onDeviceLanguage(detected: "id"), "en")
+    }
+
+    func testOnAnOrdinaryDayGeminiHearsTheRecording() async throws {
+        let t = FakeTransport([answer("lunch at one lah", "Lunch at one lah.")])
+        let r = try await WriteUp.run(client: GeminiClient(transport: t), apiKey: "k", settings: AppSettings(), limits: ModelLimits(),
+                                      system: "s", audioParts: audio,
+                                      onDevice: { XCTFail("Whisper is not needed"); return "" },
+                                      liveText: { "live words" })
+        XCTAssertEqual(r.listener, .gemini)
+        XCTAssertEqual(r.finalText, "Lunch at one lah.")
+        XCTAssertEqual(r.model, "gemini-3.8-flash")
+        XCTAssertTrue(r.tidied)
+        let requests = sent(t)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.model, "gemini-3.8-flash")
+        XCTAssertEqual(requests.first?.sound, true)
+    }
+
+    func testWhenTheBestModelsAreUsedUpWhisperListensAndFlashLiteTidies() async throws {
+        let now = Date()
+        let t = FakeTransport([answer("there are three parts number one cost number two time number three risk",
+                                      "There are 3 parts:\n1. Cost\n2. Time\n3. Risk")])
+        let r = try await WriteUp.run(client: GeminiClient(transport: t), apiKey: "k", settings: AppSettings(), limits: bestOut(now),
+                                      system: "s", audioParts: audio,
+                                      onDevice: { " there are three parts number one cost number two time number three risk " },
+                                      liveText: { XCTFail("Whisper comes before the live text"); return "" }, now: now)
+        XCTAssertEqual(r.listener, .onDevice)
+        XCTAssertEqual(r.finalText, "There are 3 parts:\n1. Cost\n2. Time\n3. Risk", "Gemini structures Whisper's words")
+        XCTAssertEqual(r.model, "whisper-large-v3-turbo + gemini-3.5-flash-lite")
+        let requests = sent(t)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.model, "gemini-3.5-flash-lite")
+        XCTAssertEqual(requests.first?.sound, false, "only the words are sent, not the recording")
+        let text = String(data: t.requests.first?.httpBody ?? Data(), encoding: .utf8) ?? ""
+        XCTAssertTrue(text.contains("number one cost"), "Whisper's words are what Gemini is given")
+    }
+
+    func testSetToAlwaysWhisperListensEvenWhenGeminiIsFree() async throws {
+        var s = AppSettings()
+        s.onDevice = .always
+        let t = FakeTransport([answer("hello there", "Hello there.")])
+        let r = try await WriteUp.run(client: GeminiClient(transport: t), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: { "hello there" })
+        XCTAssertEqual(r.listener, .onDevice)
+        XCTAssertEqual(sent(t).first?.sound, false)
+
+        // Switched off, it is never used, not even when everything else fails.
+        s.onDevice = .off
+        let failing = FakeTransport(Array(repeating: FakeTransport.Step(status: 429, body: daily), count: 8))
+        do {
+            _ = try await WriteUp.run(client: GeminiClient(transport: failing), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: { XCTFail("Whisper is switched off"); return "x" })
+            XCTFail("nothing could write it up")
+        } catch let error as GeminiError {
+            XCTAssertEqual(error.kind, .quota)
+            XCTAssertEqual(error.dailyLimited.count, 4, "every model is reported as used up")
+        }
+    }
+
+    func testWithoutWhisperTheLiveTextIsTidiedInsteadOfFlashLiteHearing() async throws {
+        let now = Date()
+        let t = FakeTransport([answer("lunch at one lah", "Lunch at one lah.")])
+        let r = try await WriteUp.run(client: GeminiClient(transport: t), apiKey: "k", settings: AppSettings(), limits: bestOut(now),
+                                      system: "s", audioParts: audio, onDevice: nil, liveText: { "lunch at one lah" }, now: now)
+        XCTAssertEqual(r.listener, .liveText)
+        XCTAssertEqual(r.model, "gemini-3.5-transcribe-live + gemini-3.5-flash-lite")
+        XCTAssertEqual(sent(t).first?.sound, false)
+
+        // No Whisper and no live text: Flash-Lite hears the recording, as before.
+        let t2 = FakeTransport([answer("a", "A.")])
+        let r2 = try await WriteUp.run(client: GeminiClient(transport: t2), apiKey: "k", settings: AppSettings(), limits: bestOut(now),
+                                       system: "s", audioParts: audio, onDevice: nil, liveText: { "" }, now: now)
+        XCTAssertEqual(r2.listener, .gemini)
+        XCTAssertEqual(r2.model, "gemini-3.5-flash-lite")
+        XCTAssertEqual(sent(t2).first?.sound, true)
+    }
+
+    func testWithNoSignalWhisperStillGivesTheWords() async throws {
+        let offline = FakeTransport(Array(repeating: FakeTransport.Step(status: 0, body: nil, error: URLError(.notConnectedToInternet)), count: 8))
+        let r = try await WriteUp.run(client: GeminiClient(transport: offline), apiKey: "k", settings: AppSettings(), limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: { "meet at the kopitiam at three" }, liveText: { "" })
+        XCTAssertEqual(r.listener, .onDevice)
+        XCTAssertEqual(r.finalText, "meet at the kopitiam at three", "typed as heard")
+        XCTAssertFalse(r.tidied)
+        XCTAssertTrue(r.problem.contains("Could not reach Gemini"), r.problem)
+        XCTAssertEqual(r.model, "whisper-large-v3-turbo")
+    }
+
+    func testWhenEverythingAtGeminiFailsTheLiveTextIsKept() async throws {
+        let failing = FakeTransport(Array(repeating: FakeTransport.Step(status: 429, body: daily), count: 8))
+        let r = try await WriteUp.run(client: GeminiClient(transport: failing), apiKey: "k", settings: AppSettings(), limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: nil, liveText: { "Lunch at one lah." })
+        XCTAssertEqual(r.listener, .liveText)
+        XCTAssertEqual(r.finalText, "Lunch at one lah.")
+        XCTAssertFalse(r.tidied)
+        XCTAssertEqual(r.model, "gemini-3.5-transcribe-live")
+        XCTAssertTrue(r.problem.contains("daily quota"), r.problem)
+        XCTAssertEqual(r.dailyLimited.count, 4)
+
+        // Whisper hearing nothing (or failing) falls through to the next listener, not to an empty message.
+        let now = Date()
+        let t = FakeTransport([answer("ok", "Ok.")])
+        struct Broken: Error {}
+        let r2 = try await WriteUp.run(client: GeminiClient(transport: t), apiKey: "k", settings: AppSettings(), limits: bestOut(now),
+                                       system: "s", audioParts: audio, onDevice: { throw Broken() }, liveText: { "ok" }, now: now)
+        XCTAssertEqual(r2.listener, .liveText)
+
+        // If Gemini answers the tidy-up with nothing, the words heard are kept.
+        let empty = FakeTransport([answer("", "")])
+        let r3 = try await WriteUp.run(client: GeminiClient(transport: empty), apiKey: "k", settings: AppSettings(), limits: bestOut(now),
+                                       system: "s", audioParts: audio, onDevice: { "do not lose this" }, now: now)
+        XCTAssertEqual(r3.finalText, "do not lose this")
+    }
+}

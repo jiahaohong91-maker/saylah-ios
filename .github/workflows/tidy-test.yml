@@ -1,0 +1,34 @@
+name: Layout test
+
+# Does Gemini lay the words out properly when it is given text instead of
+# sound? That is what happens when Whisper on the phone, or the live text,
+# did the listening. A spoken list, two topics, a long-winded message, mixed
+# languages, a change of mind and a short message go through the app's own
+# instructions to the Flash-Lite models, and the results are shown.
+#
+# Needs the repository secret GEMINI_API_KEY. Six small text requests.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Gemini models, in order. Leave empty for the app's own choice for tidying text."
+        required: false
+        default: ""
+
+jobs:
+  layout:
+    name: Layout test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the test tool
+        run: |
+          set -o pipefail
+          swift build --package-path Packages/SayLahCore --product AccentCheck 2>&1 | tail -40
+      - name: What Gemini typed
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SAYLAH_MODEL: ${{ inputs.model }}
+          SAYLAH_SHAPES: "1"
+        run: swift run --package-path Packages/SayLahCore AccentCheck

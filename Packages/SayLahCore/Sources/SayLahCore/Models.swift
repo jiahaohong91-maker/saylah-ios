@@ -111,6 +111,16 @@ public struct VoiceSample: Codable, Identifiable, Equatable, Sendable {
 
 /// Everything the user can change. Every field has a default and decoding
 /// tolerates missing keys, so settings saved by an older version still load.
+/// When the speech model on the phone (Whisper) does the listening instead of Gemini.
+public enum OnDeviceUse: String, Codable, CaseIterable, Sendable {
+    /// Never.
+    case off
+    /// When the most accurate Gemini models have no free allowance left today, or Gemini cannot be reached.
+    case fallback
+    /// For every dictation.
+    case always
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     // Flash-Lite by default: on a free key Google allows it far more requests
     // a day than the larger Flash models, which matters for all-day dictation.
@@ -144,6 +154,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var typeLiveFirst = true
     /// Holding the keyboard's mic key records until it is let go.
     public var holdToTalk = true
+    /// When Whisper on this iPhone listens instead of Gemini. Nothing happens until its model is downloaded.
+    public var onDevice: OnDeviceUse = .fallback
     public var saveToFolder = false
     public var saveOriginal = false
     public var historyDays = 90
@@ -158,7 +170,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case model, backupModel, thinking, tidy, condenseMinWords, chineseScript, profile, defaultStyle, workStandardEnglish
         case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
         case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
-        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes, liveText, typeLiveFirst, holdToTalk
+        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes, liveText, typeLiveFirst, holdToTalk, onDevice
     }
 
     public init(from decoder: Decoder) throws {
@@ -188,6 +200,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         liveText = (try? c.decodeIfPresent(Bool.self, forKey: .liveText)) ?? d.liveText
         typeLiveFirst = (try? c.decodeIfPresent(Bool.self, forKey: .typeLiveFirst)) ?? d.typeLiveFirst
         holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? d.holdToTalk
+        onDevice = (try? c.decodeIfPresent(OnDeviceUse.self, forKey: .onDevice)) ?? d.onDevice
         saveToFolder = (try? c.decodeIfPresent(Bool.self, forKey: .saveToFolder)) ?? d.saveToFolder
         saveOriginal = (try? c.decodeIfPresent(Bool.self, forKey: .saveOriginal)) ?? d.saveOriginal
         historyDays = (try? c.decodeIfPresent(Int.self, forKey: .historyDays)) ?? d.historyDays
