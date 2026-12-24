@@ -40,7 +40,8 @@ def pcm16k(path):
 
 
 def words(text):
-    return re.sub(r"[^\w\s']", " ", text.lower()).split()
+    """Lowercase words, with each Chinese character counted on its own."""
+    return re.findall(r"[\u4e00-\u9fff]|[a-z0-9']+", text.lower())
 
 
 def word_errors(reference, heard):

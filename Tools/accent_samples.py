@@ -282,16 +282,24 @@ def mixed(folder, limit=8):
             continue
         seconds, rate, channels = wav_seconds(data)
         # A full sentence with a real share of both languages.
-        if 4 <= seconds <= 14 and len(chinese) >= 4 and english >= 2 and len(words) >= seconds * 1.5:
-            usable.append((n, row, data, said, seconds, rate, channels))
+        if not (4 <= seconds <= 14 and len(chinese) >= 2 and english >= 2 and len(words) >= seconds * 1.5):
+            continue
+        # MIXED_KIND=english keeps only sentences that are mostly English with some Mandarin in them.
+        led_by_english = english > len(chinese)
+        if os.environ.get("MIXED_KIND") == "english" and not led_by_english:
+            continue
+        if os.environ.get("MIXED_KIND") != "english" and len(chinese) < 4:
+            continue
+        usable.append((n, row, data, said, seconds, rate, channels, led_by_english))
     # Spread the choice across the set, so it is not one speaker or one conversation.
     step = max(1, len(usable) // limit)
     kept = 0
-    for n, row, data, said, seconds, rate, channels in usable[::step][:limit]:
+    for n, row, data, said, seconds, rate, channels, led_by_english in usable[::step][:limit]:
         name = f"mix-{n}.wav"
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
-        items.append({"file": name, "text": said, "source": "Real speakers mixing Mandarin and English (not Singaporean)"})
+        kind = "mostly English with Mandarin mixed in" if led_by_english else "mostly Mandarin with English mixed in"
+        items.append({"file": name, "text": said, "source": f"Real speakers, {kind} (not Singaporean)"})
         print(f"{name}  {seconds:5.1f} s  {rate} Hz x{channels}  speaker {row.get('original_speaker_id')}  {said[:110]}")
         kept += 1
     save_manifest(folder, items)
