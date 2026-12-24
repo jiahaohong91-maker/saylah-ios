@@ -53,7 +53,7 @@ final class HandOffTests: XCTestCase {
         await waitUntil("the app starts listening") { app.dictation.phase == .listening }
         XCTAssertTrue(app.showListening, "the listening screen is shown")
         rig.keyboard.poll()
-        XCTAssertEqual(rig.status, "Listening… tap to stop")
+        XCTAssertTrue(rig.status.hasPrefix("Listening 0:0"), "the keyboard shows it is listening, with a timer: \(rig.status)")
 
         // 2. The stop button on the keyboard ends it, and the text is typed.
         try await Task.sleep(nanoseconds: 1_200_000_000)

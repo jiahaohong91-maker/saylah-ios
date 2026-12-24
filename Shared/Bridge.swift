@@ -60,6 +60,22 @@ enum Bridge {
         var heartbeat: Double = 0
         var message: String = ""
         var micReady: Bool = false
+        /// When listening began (seconds since 1970), for the keyboard's timer.
+        var since: Double = 0
+        /// How loud the microphone is right now, 0...1.
+        var level: Float = 0
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            phase = (try? c.decodeIfPresent(Phase.self, forKey: .phase)) ?? .idle
+            heartbeat = (try? c.decodeIfPresent(Double.self, forKey: .heartbeat)) ?? 0
+            message = (try? c.decodeIfPresent(String.self, forKey: .message)) ?? ""
+            micReady = (try? c.decodeIfPresent(Bool.self, forKey: .micReady)) ?? false
+            since = (try? c.decodeIfPresent(Double.self, forKey: .since)) ?? 0
+            level = (try? c.decodeIfPresent(Float.self, forKey: .level)) ?? 0
+        }
 
         var isAlive: Bool {
             Date().timeIntervalSince1970 - heartbeat < 2.5
@@ -70,6 +86,12 @@ enum Bridge {
         var id: String = ""
         var text: String = ""
         var at: Double = 0
+
+        init(id: String = "", text: String = "", at: Double = 0) {
+            self.id = id
+            self.text = text
+            self.at = at
+        }
 
         var isFresh: Bool {
             !id.isEmpty && Date().timeIntervalSince1970 - at < 180
@@ -122,6 +144,26 @@ enum Bridge {
         } catch {
             return false
         }
+    }
+
+    /// The most recent dictation, so the keyboard can type it again.
+    struct Last: Codable, Equatable {
+        var text: String = ""
+        var exact: String = ""
+        var at: Double = 0
+    }
+
+    static func readLast() -> Last? {
+        guard let last = read("last.json", Last.self), !last.text.isEmpty else { return nil }
+        return last
+    }
+
+    static func writeLast(text: String, exact: String) {
+        write("last.json", Last(text: text, exact: exact, at: Date().timeIntervalSince1970))
+    }
+
+    static func clearLast() {
+        if let url = container?.appendingPathComponent("last.json") { try? FileManager.default.removeItem(at: url) }
     }
 
     static func readState() -> State { read("state.json", State.self) ?? State() }

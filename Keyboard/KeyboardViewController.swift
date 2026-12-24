@@ -67,6 +67,8 @@ final class KeyboardViewController: UIInputViewController {
     /// Recording here failed, so the mic button opens the app until the keyboard is next loaded.
     private(set) var localMicBroken = false
     private var local: LocalDictation?
+    /// The most recent dictation, for the Last button.
+    private var lastDictation: Bridge.Last?
     private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
     private var fullAccess: Bool { fullAccessOverride ?? hasFullAccess }
 
@@ -76,6 +78,11 @@ final class KeyboardViewController: UIInputViewController {
     let styleButton = UIButton(type: .system)
     let statusLabel = UILabel()
     let undoButton = UIButton(type: .system)
+    /// Shown while listening: throws the recording away.
+    let cancelButton = UIButton(type: .system)
+    /// Types the most recent dictation again.
+    let lastButton = UIButton(type: .system)
+    let meter = LevelMeter()
     let micButton = UIButton(type: .system)
     private let candidateScroll = UIScrollView()
     let candidateStack = UIStackView()
@@ -111,6 +118,7 @@ final class KeyboardViewController: UIInputViewController {
     func loadConfig() {
         config = Bridge.readConfig()
         english.setWords(config.words)
+        lastDictation = Bridge.readLast()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -177,6 +185,27 @@ final class KeyboardViewController: UIInputViewController {
         undoButton.isHidden = true
         undoButton.setContentHuggingPriority(.required, for: .horizontal)
 
+        cancelButton.setTitle("Cancel", for: .normal)
+        cancelButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        cancelButton.tintColor = .systemBlue
+        cancelButton.addTarget(self, action: #selector(cancelDictation), for: .touchUpInside)
+        cancelButton.isHidden = true
+        cancelButton.setContentHuggingPriority(.required, for: .horizontal)
+        cancelButton.accessibilityHint = "Stops listening and throws the recording away"
+
+        lastButton.setTitle("Last", for: .normal)
+        lastButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        lastButton.tintColor = .systemBlue
+        lastButton.addTarget(self, action: #selector(typeLastAgain), for: .touchUpInside)
+        lastButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(typeLastExact(_:))))
+        lastButton.isHidden = true
+        lastButton.setContentHuggingPriority(.required, for: .horizontal)
+        lastButton.accessibilityLabel = "Type the last dictation again"
+        lastButton.accessibilityHint = "Touch and hold to type your exact words instead"
+
+        meter.isHidden = true
+        meter.setContentHuggingPriority(.required, for: .horizontal)
+
         micButton.setImage(UIImage(systemName: "mic.fill"), for: .normal)
         micButton.tintColor = .white
         micButton.backgroundColor = .systemBlue
@@ -208,7 +237,7 @@ final class KeyboardViewController: UIInputViewController {
             candidateStack.heightAnchor.constraint(equalTo: candidateScroll.frameLayoutGuide.heightAnchor)
         ])
 
-        for v in [styleButton, composingLabel, candidateScroll, statusLabel, undoButton, micButton] as [UIView] {
+        for v in [styleButton, composingLabel, candidateScroll, statusLabel, meter, lastButton, undoButton, cancelButton, micButton] as [UIView] {
             topBar.addArrangedSubview(v)
         }
         NSLayoutConstraint.activate([
@@ -218,7 +247,9 @@ final class KeyboardViewController: UIInputViewController {
             topBar.heightAnchor.constraint(equalToConstant: 44),
             candidateScroll.heightAnchor.constraint(equalToConstant: 44),
             styleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            lastButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
         ])
     }
 
@@ -738,6 +769,11 @@ final class KeyboardViewController: UIInputViewController {
         statusLabel.isHidden = showing
         styleButton.isHidden = showing
         undoButton.isHidden = showing || Date() > undoUntil
+        if showing {
+            meter.isHidden = true
+            cancelButton.isHidden = true
+            lastButton.isHidden = true
+        }
         if composing {
             for (i, c) in candidates.enumerated() {
                 let b = UIButton(type: .system)
@@ -885,6 +921,7 @@ final class KeyboardViewController: UIInputViewController {
         let made = LocalDictation(source: source)
         made.client = geminiOverride
         made.onChange = { [weak self] in self?.refreshStatus() }
+        made.onLevel = { [weak self, weak made] in self?.meter.level = made?.level ?? 0 }
         made.onText = { [weak self] text in self?.typeDictation(text) }
         made.onProblem = { [weak self] message, micUnavailable in
             guard let self = self else { return }
@@ -905,8 +942,40 @@ final class KeyboardViewController: UIInputViewController {
         if config.sounds && fullAccess { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
     }
 
+    /// Stops listening and throws the recording away: nothing is sent or typed.
+    @objc private func cancelDictation() {
+        if let local = local, local.phase == .starting || local.phase == .listening {
+            local.cancel()
+            flash("Cancelled")
+        } else if Bridge.readState().isAlive {
+            Signal.post(Bridge.signal(Bridge.cancelSignal))
+            waitingForApp = false
+        }
+        signalFeedback()
+        poll()
+    }
+
+    /// Types the most recent dictation again.
+    @objc private func typeLastAgain() {
+        guard let last = Bridge.readLast() else { return }
+        typeDictation(last.text)
+        let shown = defaults.integer(forKey: "lastHintShown")
+        if shown < 3 && !last.exact.isEmpty && last.exact.trimmingCharacters(in: .whitespaces) != last.text.trimmingCharacters(in: .whitespaces) {
+            defaults.set(shown + 1, forKey: "lastHintShown")
+            flash("Typed again. Hold Last for your exact words.", seconds: 4)
+        }
+    }
+
+    /// Touch and hold: types the exact words of the most recent dictation.
+    @objc private func typeLastExact(_ press: UILongPressGestureRecognizer) {
+        guard press.state == .began, let last = Bridge.readLast() else { return }
+        let words = last.exact.isEmpty ? last.text : last.exact
+        typeDictation(config.trailingSpace && !words.hasSuffix(" ") && !words.hasSuffix("\n") ? words + " " : words)
+    }
+
     /// Types a finished dictation and offers Undo for a few seconds.
     private func typeDictation(_ text: String) {
+        lastDictation = Bridge.readLast()
         commitPinyinRaw()
         proxy.insertText(text)
         lastInsertCount = text.count
@@ -991,9 +1060,12 @@ final class KeyboardViewController: UIInputViewController {
         var listening = false
         var busy = false
         let here = local?.phase ?? .idle
+        var listeningSince: Date?
+        var loudness: Float = 0
         if here == .listening {
-            text = "Listening… tap to stop"
             listening = true
+            listeningSince = local?.startedAt
+            loudness = local?.level ?? 0
         } else if here == .writing {
             text = "Writing…"
             busy = true
@@ -1001,8 +1073,9 @@ final class KeyboardViewController: UIInputViewController {
             text = "Starting…"
             busy = true
         } else if alive && state.phase == .listening {
-            text = "Listening… tap to stop"
             listening = true
+            if state.since > 0 { listeningSince = Date(timeIntervalSince1970: state.since) }
+            loudness = state.level
         } else if alive && state.phase == .transcribing {
             text = "Writing…"
             busy = true
@@ -1020,7 +1093,13 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             text = "Tap the mic to dictate"
         }
+        if listening {
+            // A running timer, so it is plain that SayLah is still hearing you.
+            let seconds = max(0, Int(Date().timeIntervalSince(listeningSince ?? Date())))
+            text = String(format: "Listening %d:%02d", seconds / 60, seconds % 60)
+        }
         statusLabel.text = text
+        meter.level = listening ? loudness : 0
         styleButton.setTitle(styleTitle, for: .normal)
         micButton.backgroundColor = listening ? .systemRed : (busy ? .systemGray : .systemBlue)
         micButton.setImage(UIImage(systemName: listening ? "stop.fill" : "mic.fill"), for: .normal)
@@ -1032,6 +1111,53 @@ final class KeyboardViewController: UIInputViewController {
         }
         if pinyin.isEmpty && (suggestions.isEmpty || dictationActive) {
             undoButton.isHidden = Date() > undoUntil
+        }
+        // What sits beside the mic: the meter and Cancel while listening,
+        // otherwise Undo for a few seconds, otherwise Last.
+        let barFree = candidateScroll.isHidden
+        // The style cannot change mid-recording, and the timer needs the room.
+        styleButton.isHidden = !barFree || listening || here == .starting
+        meter.isHidden = !(listening && barFree)
+        cancelButton.isHidden = !((listening || here == .starting) && barFree)
+        lastButton.isHidden = !(barFree && !active && undoButton.isHidden && lastDictation != nil && fullAccess)
+    }
+}
+
+/// A small sound-level meter for the top of the keyboard: five bars that
+/// light up as the microphone hears more.
+final class LevelMeter: UIView {
+    var level: Float = 0 {
+        didSet { if Int(level * 5 + 0.99) != Int(oldValue * 5 + 0.99) { setNeedsDisplay() } }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: 27, height: 20)
+    }
+
+    /// How many of the five bars are lit.
+    var litBars: Int {
+        min(5, max(0, Int(level * 5 + 0.99)))
+    }
+
+    override func draw(_ rect: CGRect) {
+        let heights: [CGFloat] = [6, 10, 14, 17, 20]
+        let midY = bounds.midY
+        for (i, h) in heights.enumerated() {
+            let bar = CGRect(x: CGFloat(i) * 6, y: midY - h / 2, width: 3, height: h)
+            (i < litBars ? UIColor.systemRed : UIColor.tertiaryLabel).setFill()
+            UIBezierPath(roundedRect: bar, cornerRadius: 1.5).fill()
         }
     }
 }

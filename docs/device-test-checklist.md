@@ -61,6 +61,17 @@ With Settings > Keyboard > "Record inside the keyboard" switched off:
 - [ ] A phone call during dictation does not crash the app
 - [ ] Locking the phone during dictation does not lose the app's history
 
+## Newer features
+- [ ] Saying "let's meet Thursday, no wait, Friday" types only "Friday"
+- [ ] While listening, the keyboard shows a timer counting up and bars that move with your voice
+- [ ] Cancel while listening types nothing, and the orange microphone dot goes off
+- [ ] After a dictation, "Last" types it again; holding "Last" types your exact words
+- [ ] History shows which model answered; the first dictations of the day use gemini-3.8-flash
+- [ ] After the daily limit message appears once, later dictations go straight to the next model without a delay
+- [ ] In History, changing "What you really said" and saving adds a recording under Voice > My recordings
+- [ ] My words > Share my words sends a file by WhatsApp or AirDrop; Import a word list reads it on another phone
+- [ ] Home > Record a voice note for two minutes gives notes with a title, and a file appears in Files > On My iPhone > SayLah > Notes
+
 ## Other
 - [ ] "Hey Siri, dictate with SayLah" opens the app listening
 - [ ] Saved files appear in Files > On My iPhone > SayLah

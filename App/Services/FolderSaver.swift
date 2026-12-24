@@ -43,6 +43,40 @@ enum FolderSaver {
         return url
     }
 
+    /// Saves a voice note as its own text file in a "Notes" folder, named
+    /// after the date and the note's title (its first line). Returns nil on
+    /// success, or a message to show.
+    static func saveNote(_ entry: HistoryEntry) -> String? {
+        let custom = resolve()
+        let base = custom ?? documents
+        let scoped = custom?.startAccessingSecurityScopedResource() ?? false
+        defer { if scoped { custom?.stopAccessingSecurityScopedResource() } }
+
+        let folder = base.appendingPathComponent("Notes", isDirectory: true)
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyy-MM-dd HHmm"
+        let firstLine = entry.finalText.split(whereSeparator: { $0 == "\n" }).first.map(String.init) ?? ""
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " -_"))
+        let title = String(firstLine.unicodeScalars.filter { allowed.contains($0) }.map(String.init).joined()
+            .trimmingCharacters(in: .whitespaces).prefix(50))
+        let name = "\(stamp.string(from: entry.ts)) \(title.isEmpty ? "Voice note" : title).txt"
+        guard let data = (entry.finalText + "\n").data(using: .utf8) else { return "Could not prepare the note to save." }
+
+        var failure: String?
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &coordError) { target in
+            do {
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                try data.write(to: target.appendingPathComponent(name), options: [.atomic])
+            } catch {
+                failure = "Could not save the note to \(base.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+        if let e = coordError { failure = "Could not save the note to \(base.lastPathComponent): \(e.localizedDescription)" }
+        return failure
+    }
+
     /// Returns nil on success, or a message to show.
     static func append(_ entry: HistoryEntry, includeOriginal: Bool) -> String? {
         let custom = resolve()

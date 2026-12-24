@@ -61,9 +61,10 @@ over on a private repository. Run it before every TestFlight upload.
 
 | Test | What it proves |
 |---|---|
-| Engine unit tests (19) | Request building, reply parsing, model fallback, scoring, storage |
+| Engine unit tests (24) | Request building, reply parsing, model fallback and smart model order, scoring, storage, word lists, learning from corrections, the instructions for notes and for changing your mind |
 | Keyboard tests (12) | English typing, capitals, auto-correction and suggestions, your own words, numbers and symbols, Chinese pinyin including whole sentences, key sizes on four screen widths, dictation status and Undo |
-| Recording inside the keyboard (4) | One tap listens in the keyboard, a second tap sends it and types the text, Undo, the dictation reaches History; the microphone stops when the keyboard is dismissed; the fall-back when recording is refused; nothing is set up when the setting is off |
+| Recording inside the keyboard (5) | One tap listens in the keyboard with a timer and sound meter, a second tap sends it and types the text, Undo, Last, the dictation reaches History and a correction becomes a voice sample; Cancel; the microphone stops when the keyboard is dismissed; the fall-back when recording is refused; nothing is set up when the setting is off |
+| App features (2) | A voice note is written up and saved as a file; My words can be shared and imported |
 | Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
 | Simulator walk-throughs (4) | First-run setup, every tab, dictating, fixing a word, practice recordings, the accuracy check, opening by the keyboard's link |
 | Release build check | The App Store build compiles, the keyboard is embedded, and the settings Apple checks are present |
@@ -103,17 +104,39 @@ own My words always win over this list.
 
 ## Which Gemini model
 
-The app starts on `gemini-3.5-flash-lite`, with `gemini-3.1-flash-lite` as the
-backup. On a free key Google allows the Flash-Lite models far more requests a
-day than Gemini 3.8 Flash or 3.6 Flash (reported in December 2026 as about 500
-a day against about 20; your own figures are on AI Studio's rate-limit page).
+With "Smart model order" on (the default), each dictation goes to the most
+accurate model that still has free allowance left today:
 
-The price is accuracy. In the accent test of 23 December 2026, Gemini 3.8
-Flash got real Singaporean read speech right apart from two unusual names,
-while Flash-Lite misheard more ("Strata Titles Board" became "strata title
-bowl"). Anyone who dictates little, or has billing turned on for their key,
-can pick Gemini 3.8 Flash under Settings > Main model after tapping "Load
-models from my key".
+1. `gemini-3.8-flash`
+2. `gemini-3.6-flash`
+3. `gemini-3.5-flash-lite`
+4. `gemini-3.1-flash-lite`
+
+When a model answers that its free daily limit is used up, SayLah remembers
+that and skips it until the limits reset at midnight Pacific time (3 to 4 pm
+in Singapore). The app and the keyboard share that record. On a free key the
+two Flash models are reported to allow about 20 requests a day each and the
+Flash-Lite models about 500 (December 2026; your own figures are on AI
+Studio's rate-limit page).
+
+Accuracy is why the order matters. In the accent test of 23 December 2026,
+Gemini 3.8 Flash got real Singaporean read speech right apart from two
+unusual names, while Flash-Lite misheard more ("Strata Titles Board" became
+"strata title bowl"). With billing turned on for the key, the first model
+never runs out. Switch "Smart model order" off in Settings to choose a main
+and a backup model yourself.
+
+## Other things it does
+
+| Feature | How it works |
+|---|---|
+| Change your mind mid-sentence | "Thursday, no wait, Friday" is typed as "Friday" (not in the Exact words level) |
+| Cancel | While listening, Cancel on the keyboard throws the recording away; nothing is sent |
+| Timer and sound meter | The keyboard shows "Listening 0:07" and five bars that move with your voice |
+| Last | Types the most recent dictation again; touch and hold for your exact words |
+| Learn from my corrections | SayLah keeps the sound of your last 20 dictations of 30 seconds or less. Fix a word in History, or rewrite "what you really said", and that recording becomes a voice sample with the corrected words |
+| Share a word list | My words > Share my words makes a file to send; Import a word list reads one, or a plain text file with one word per line |
+| Voice notes | Home > Record a voice note takes up to 5 minutes, writes it up as notes with a title, and saves a text file in Files under SayLah > Notes |
 
 ## What you need to do
 

@@ -25,6 +25,14 @@ final class LocalDictation {
     /// The automated tests replace this with a canned reply.
     var client: GeminiClient?
 
+    /// When listening began, for the timer on the keyboard.
+    private(set) var startedAt = Date()
+    /// How loud the microphone is right now, 0...1, for the meter on the keyboard.
+    private(set) var level: Float = 0
+    /// Called a few times a second while listening, as the loudness changes.
+    var onLevel: (() -> Void)?
+    private var lastLevelAt = Date.distantPast
+
     /// A keyboard has far less memory than an app, so its recordings are shorter.
     static let longestSeconds = 120.0
 
@@ -38,7 +46,7 @@ final class LocalDictation {
         self.source = source
         source.onReady = { [weak self] in self?.sourceReady() }
         source.onStarted = { [weak self] in self?.sourceStarted() }
-        source.onAudio = { [weak self] data, _ in self?.sourceAudio(data) }
+        source.onAudio = { [weak self] data, rms in self?.sourceAudio(data, rms: rms) }
         source.onEnded = { [weak self] reason in self?.sourceEnded(reason) }
     }
 
@@ -114,13 +122,22 @@ final class LocalDictation {
     private func sourceStarted() {
         guard phase == .starting else { return }
         startTimer?.invalidate()
+        startedAt = Date()
+        level = 0
         phase = .listening
     }
 
-    private func sourceAudio(_ data: Data) {
+    private func sourceAudio(_ data: Data, rms: Float) {
         if phase == .starting { sourceStarted() }
         guard phase == .listening else { return }
         pcm.append(data)
+        // Speech is quiet as a raw number, so stretch it to fill the meter.
+        let shown = min(1, max(0, rms).squareRoot() * 1.8)
+        level = max(shown, level * 0.6)
+        if Date().timeIntervalSince(lastLevelAt) > 0.1 {
+            lastLevelAt = Date()
+            onLevel?()
+        }
         if seconds >= LocalDictation.longestSeconds { stop() }
     }
 
@@ -158,11 +175,15 @@ final class LocalDictation {
         o.workStandardEnglish = s.workStandardEnglish
         let system = Prompt.systemInstruction(o)
         let length = (Double(audio.count) / (WebAudioCapture.sampleRate * 2) * 10).rounded() / 10
-        let parts = Prompt.userParts(audioBase64: Wav.encode(pcm16: audio).base64EncodedString(),
+        let wav = Wav.encode(pcm16: audio)
+        let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(),
                                      references: samples.map { Prompt.Reference(text: $0.text, base64: $0.base64) })
         let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase)
+        // Smart model order: best model first, skipping any that are over today's free limit.
+        let order = ModelPlan.order(s, limits: Kit.limits())
         do {
-            let r = try await gemini.generate(apiKey: pack.key, models: [s.model, s.backupModel], system: system, parts: parts, thinking: s.thinking)
+            let r = try await gemini.generate(apiKey: pack.key, models: order, system: system, parts: parts, thinking: s.thinking)
+            Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: pack.corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: pack.corrections)
             if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -171,14 +192,18 @@ final class LocalDictation {
             }
             // Kept even if the keyboard has gone away, so the words are never lost:
             // the app adds it to History, and it is copied if that setting is on.
+            // The sound of a short dictation goes along too, so correcting it in the app can teach SayLah.
             Kit.post(HistoryEntry(style: o.style, level: s.tidy, transcript: transcript, finalText: finalText, durationSec: length,
-                                  model: r.model, samplesUsed: samples.count, truncated: r.truncated, source: "keyboard"))
+                                  model: r.model, samplesUsed: samples.count, truncated: r.truncated, source: "keyboard"),
+                     wav: s.learnFromFixes && length <= 30 ? wav : nil)
             if s.copyToClipboard { UIPasteboard.general.string = finalText }
-            guard current == job else { return }
             let out = (s.trailingSpace && !finalText.hasSuffix("\n") && !finalText.hasSuffix(" ")) ? finalText + " " : finalText
+            Bridge.writeLast(text: out, exact: transcript)
+            guard current == job else { return }
             phase = .idle
             onText?(out)
         } catch {
+            if let problem = error as? GeminiError { Kit.noteDailyLimits(problem.dailyLimited) }
             finishWithProblem(error.localizedDescription, job: current)
         }
     }

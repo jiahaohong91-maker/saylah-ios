@@ -48,6 +48,16 @@ struct HomeView: View {
                         .tint(dictation.phase == .listening ? Color.red : Color.accentColor)
                         .disabled(dictation.phase == .transcribing)
                         .accessibilityIdentifier("home-mic")
+                        if !dictation.isBusy {
+                            Button {
+                                Task { await dictation.start(style: nil, source: .note) }
+                            } label: {
+                                Label("Record a voice note", systemImage: "note.text")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("home-note")
+                        }
                         if dictation.phase == .listening {
                             Text(timeText(dictation.elapsed))
                                 .font(.subheadline.monospacedDigit())
@@ -62,11 +72,11 @@ struct HomeView: View {
                     }
                     .padding(.vertical, 6)
                 } footer: {
-                    Text("Dictate here to try it. In other apps, use the microphone on the SayLah keyboard.")
+                    Text("Dictate here to try it. In other apps, use the microphone on the SayLah keyboard. A voice note can run up to 5 minutes; SayLah turns it into tidy notes and saves them in the Files app.")
                 }
 
                 if !dictation.lastFinal.isEmpty {
-                    Section("Last dictation") {
+                    Section(dictation.lastWasNote ? "Last voice note" : "Last dictation") {
                         Text(showExact ? dictation.lastTranscript : dictation.lastFinal)
                             .textSelection(.enabled)
                         if !dictation.lastNote.isEmpty {

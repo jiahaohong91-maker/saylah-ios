@@ -1,6 +1,7 @@
 import SayLahCore
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct HistoryView: View {
     @EnvironmentObject private var model: AppModel
@@ -33,7 +34,7 @@ struct HistoryView: View {
                             Text(e.finalText)
                                 .lineLimit(4)
                                 .foregroundStyle(Color.primary)
-                            Text("\(e.ts.formatted(date: .abbreviated, time: .shortened)) · \(e.style.label)")
+                            Text("\(e.ts.formatted(date: .abbreviated, time: .shortened)) · \(e.source == "note" ? "Voice note" : e.style.label)")
                                 .font(.footnote)
                                 .foregroundStyle(Color.secondary)
                         }
@@ -78,6 +79,8 @@ struct HistoryDetail: View {
     @State private var note = ""
     @State private var always = false
     @State private var confirmDelete = false
+    @State private var exact = ""
+    @State private var exactLoaded = false
 
     private var entry: HistoryEntry? { model.history.first { $0.id == entryID } }
 
@@ -115,9 +118,11 @@ struct HistoryDetail: View {
                         Toggle("Always replace", isOn: $always)
                             .accessibilityIdentifier("fix-always")
                         Button("Save fix") {
+                            let samplesBefore = model.samples.count
                             if model.fix(entryID: e.id, heard: heard, meant: meant, note: note, always: always) {
                                 hideKeyboard()
-                                model.say("Saved. SayLah will remember it.")
+                                exact = model.history.first { $0.id == e.id }?.transcript ?? exact
+                                model.say(model.samples.count > samplesBefore ? "Saved. SayLah also learned from the recording." : "Saved. SayLah will remember it.")
                                 heard = ""
                                 meant = ""
                                 note = ""
@@ -133,8 +138,29 @@ struct HistoryDetail: View {
                     } footer: {
                         Text("SayLah remembers the right spelling from now on. Leave “Always replace” off for ordinary words such as “law”, so they are only changed when they do not fit.")
                     }
+                    if model.canLearn(from: e.id) {
+                        Section {
+                            TextField("What you really said", text: $exact, axis: .vertical)
+                                .lineLimit(2...8)
+                                .accessibilityIdentifier("teach-exact")
+                            Button("Save and learn from this recording") {
+                                if model.teach(entryID: e.id, exactWords: exact) {
+                                    hideKeyboard()
+                                    model.say("Saved as a voice sample.")
+                                } else {
+                                    model.say("Change the words that were heard wrongly first.")
+                                }
+                            }
+                            .disabled(exact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("teach-save")
+                        } header: {
+                            Text("Teach SayLah what you said")
+                        } footer: {
+                            Text("If it misheard you, correct the words here exactly as you spoke them. SayLah keeps this recording with your corrected words as a voice sample, and sends it with later dictations as an example of how you sound.")
+                        }
+                    }
                     Section {
-                        Text("\(e.ts.formatted(date: .abbreviated, time: .shortened)) · \(e.style.label) · \(e.level.label)")
+                        Text("\(e.ts.formatted(date: .abbreviated, time: .shortened)) · \(e.source == "note" ? "Voice note" : e.style.label) · \(e.level.label)")
                         Text("\(String(format: "%.1f", e.durationSec)) s of speech · \(e.model) · \(e.samplesUsed) voice samples")
                         if e.truncated { Text("This message was cut short.").foregroundStyle(.orange) }
                     }
@@ -156,6 +182,12 @@ struct HistoryDetail: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .onAppear {
+                if !exactLoaded {
+                    exact = entry?.transcript ?? ""
+                    exactLoaded = true
+                }
+            }
             .navigationTitle("Dictation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -173,6 +205,8 @@ struct WordsView: View {
     @State private var meant = ""
     @State private var heard = ""
     @State private var note = ""
+    @State private var importing = false
+    @State private var shareFile: URL?
 
     var body: some View {
         NavigationStack {
@@ -199,6 +233,16 @@ struct WordsView: View {
                     .accessibilityIdentifier("words-add")
                 } footer: {
                     Text("Names and words SayLah should spell your way. Most get added from History when you fix a word.")
+                }
+                Section {
+                    if let file = shareFile {
+                        ShareLink(item: file) { Text("Share my words") }
+                            .accessibilityIdentifier("words-share")
+                    }
+                    Button("Import a word list") { importing = true }
+                        .accessibilityIdentifier("words-import")
+                } footer: {
+                    Text("Send your names and terms to family or friends who use SayLah, or add theirs to yours. A list can also be a plain text file with one word on each line.")
                 }
                 Section("My words (\(model.corrections.count))") {
                     if model.corrections.isEmpty {
@@ -229,6 +273,11 @@ struct WordsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("My words")
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText]) { result in
+                if case .success(let url) = result { model.importWords(from: url) }
+            }
+            .onAppear { shareFile = model.wordsFile() }
+            .onChange(of: model.corrections) { _, _ in shareFile = model.wordsFile() }
         }
     }
 }

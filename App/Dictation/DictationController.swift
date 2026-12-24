@@ -18,7 +18,12 @@ final class DictationController: ObservableObject {
     enum Source {
         case app
         case keyboard
+        /// A longer recording turned into notes and saved as a file.
+        case note
     }
+
+    /// The longest a voice note may run.
+    static let noteSeconds = 300.0
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var level: Float = 0
@@ -27,6 +32,7 @@ final class DictationController: ObservableObject {
     @Published private(set) var lastFinal = ""
     @Published private(set) var lastTranscript = ""
     @Published private(set) var lastNote = ""
+    @Published private(set) var lastWasNote = false
     /// True while a keyboard-started dictation is waiting to be picked up.
     @Published private(set) var resultWaitingForKeyboard = false
 
@@ -192,8 +198,11 @@ final class DictationController: ObservableObject {
         guard let model = model else { return }
         let s = model.settings
         let corrections = model.store.corrections
-        let refs = s.useSamples ? model.store.pickSamples(count: s.sampleCount) : []
+        let isNote = source == .note
+        // A note's own recording is long, so it travels with fewer voice samples.
+        let refs = s.useSamples ? model.store.pickSamples(count: s.sampleCount, maxTotalSeconds: isNote ? 30 : 90) : []
         var o = Prompt.Options()
+        o.note = isNote
         o.style = style
         o.level = s.tidy
         o.chineseScript = s.chineseScript
@@ -202,9 +211,14 @@ final class DictationController: ObservableObject {
         o.condenseMinWords = s.condenseMinWords
         o.workStandardEnglish = s.workStandardEnglish
         let system = Prompt.systemInstruction(o)
-        let parts = Prompt.userParts(audioBase64: Wav.encode(pcm16: pcm).base64EncodedString(), references: refs)
+        let wav = Wav.encode(pcm16: pcm)
+        let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(), references: refs)
+        // Smart model order: best model first, skipping any that are over today's free limit.
+        let order = ModelPlan.order(s, limits: Kit.limits())
         do {
-            let r = try await model.gemini.generate(apiKey: Keychain.readKey(), models: [s.model, s.backupModel], system: system, parts: parts, thinking: s.thinking)
+            let r = try await model.gemini.generate(apiKey: Keychain.readKey(), models: order, system: system, parts: parts, thinking: s.thinking,
+                                                    timeout: isNote ? 240 : 90)
+            Kit.noteDailyLimits(r.dailyLimited)
             if id != jobID { return }
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: corrections)
@@ -213,16 +227,25 @@ final class DictationController: ObservableObject {
                 return
             }
             let entry = HistoryEntry(style: style, level: s.tidy, transcript: transcript, finalText: finalText, durationSec: (seconds * 10).rounded() / 10,
-                                     model: r.model, samplesUsed: refs.count, truncated: r.truncated, source: source == .keyboard ? "keyboard" : "app")
+                                     model: r.model, samplesUsed: refs.count, truncated: r.truncated,
+                                     source: isNote ? "note" : (source == .keyboard ? "keyboard" : "app"))
             model.recordDictation(entry)
+            // Keep the sound of a short dictation, so correcting it later can teach SayLah.
+            if s.learnFromFixes && !isNote && seconds <= 30 { model.store.saveRecentAudio(id: entry.id, wav: wav) }
             lastFinal = finalText
             lastTranscript = transcript
-            var note = r.fallbackFrom.isEmpty ? "" : "Used the backup model. "
+            lastWasNote = isNote
+            var note = r.fallbackFrom.isEmpty ? "" : "Used \(r.model) because the model before it was busy or over its limit. "
             if r.truncated { note += "The message was cut short. " }
-            if s.saveToFolder, let problem = FolderSaver.append(entry, includeOriginal: s.saveOriginal) { note += problem }
+            if isNote {
+                note += FolderSaver.saveNote(entry) ?? "Saved to Files, in \(FolderSaver.folderName) > Notes."
+            } else if s.saveToFolder, let problem = FolderSaver.append(entry, includeOriginal: s.saveOriginal) {
+                note += problem
+            }
             lastNote = note.trimmingCharacters(in: .whitespaces)
             let out = (s.trailingSpace && !finalText.hasSuffix("\n") && !finalText.hasSuffix(" ")) ? finalText + " " : finalText
             if s.copyToClipboard { UIPasteboard.general.string = finalText }
+            if !isNote { Bridge.writeLast(text: out, exact: transcript) }
             if source == .keyboard {
                 Bridge.writeResult(Bridge.Result(id: entry.id, text: out, at: Date().timeIntervalSince1970))
                 resultWaitingForKeyboard = true
@@ -230,6 +253,7 @@ final class DictationController: ObservableObject {
             phase = .idle
             finishSession()
         } catch {
+            if let problem = error as? GeminiError { Kit.noteDailyLimits(problem.dailyLimited) }
             if id != jobID { return }
             fail(error.localizedDescription)
         }
@@ -339,8 +363,9 @@ final class DictationController: ObservableObject {
         if phase == .listening || trainingCapture {
             elapsed = Date().timeIntervalSince(startedAt)
         }
-        if phase == .listening, let model = model, elapsed >= Double(min(300, max(10, model.settings.maxSeconds))) {
-            stop()
+        if phase == .listening, let model = model {
+            let limit = source == .note ? DictationController.noteSeconds : Double(min(300, max(10, model.settings.maxSeconds)))
+            if elapsed >= limit { stop() }
         }
         if !isBusy && !trainingCapture {
             let keep = keepMicUntil.map { $0 > Date() } ?? false
@@ -361,6 +386,8 @@ final class DictationController: ObservableObject {
             s.message = lastNote
         case .listening:
             s.phase = .listening
+            s.since = startedAt.timeIntervalSince1970
+            s.level = level
         case .transcribing:
             s.phase = .transcribing
         case .error(let m):

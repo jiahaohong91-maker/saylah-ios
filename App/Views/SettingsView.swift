@@ -42,27 +42,33 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker("Main model", selection: model.binding(\.model)) {
-                        ForEach(model.modelChoices(including: model.settings.model, allowNone: false), id: \.self) { Text($0).tag($0) }
-                    }
-                    Picker("Backup model", selection: model.binding(\.backupModel)) {
-                        ForEach(model.modelChoices(including: model.settings.backupModel, allowNone: true), id: \.self) { Text($0.isEmpty ? "None" : $0).tag($0) }
-                    }
-                    Button(loadingModels ? "Loading…" : "Load models from my key") {
-                        loadingModels = true
-                        Task {
-                            await model.loadModels()
-                            loadingModels = false
+                    Toggle("Smart model order", isOn: model.binding(\.smartModels))
+                        .accessibilityIdentifier("settings-smart-models")
+                    if model.settings.smartModels {
+                        LabeledContent("Using now", value: ModelPlan.order(model.settings, limits: Kit.limits()).first ?? "")
+                    } else {
+                        Picker("Main model", selection: model.binding(\.model)) {
+                            ForEach(model.modelChoices(including: model.settings.model, allowNone: false), id: \.self) { Text($0).tag($0) }
                         }
-                    }
-                    .disabled(!model.hasKey || loadingModels)
-                    if !model.hasKey {
-                        Text("Add your key above to see the models it can use.")
-                            .font(.footnote)
-                            .foregroundStyle(Color.secondary)
-                    }
-                    if !model.modelsProblem.isEmpty {
-                        ProblemText(model.modelsProblem)
+                        Picker("Backup model", selection: model.binding(\.backupModel)) {
+                            ForEach(model.modelChoices(including: model.settings.backupModel, allowNone: true), id: \.self) { Text($0.isEmpty ? "None" : $0).tag($0) }
+                        }
+                        Button(loadingModels ? "Loading…" : "Load models from my key") {
+                            loadingModels = true
+                            Task {
+                                await model.loadModels()
+                                loadingModels = false
+                            }
+                        }
+                        .disabled(!model.hasKey || loadingModels)
+                        if !model.hasKey {
+                            Text("Add your key above to see the models it can use.")
+                                .font(.footnote)
+                                .foregroundStyle(Color.secondary)
+                        }
+                        if !model.modelsProblem.isEmpty {
+                            ProblemText(model.modelsProblem)
+                        }
                     }
                     Picker("Thinking effort", selection: model.binding(\.thinking)) {
                         Text("Low (fast)").tag("low")
@@ -71,7 +77,9 @@ struct SettingsView: View {
                         Text("Model's own default").tag("default")
                     }
                 } footer: {
-                    Text("The backup model is used automatically when the main one is busy or over its free limit. Flash-Lite models allow the most free requests a day. The larger Flash models are more accurate but allow far fewer.")
+                    Text(model.settings.smartModels
+                         ? "Smart model order starts each day on the most accurate model, Gemini 3.8 Flash, then steps down to 3.6 Flash and the Flash-Lite models as each one reaches its free daily limit. Limits reset at midnight Pacific time, mid-afternoon in Singapore."
+                         : "The backup model is used automatically when the main one is busy or over its free limit. Flash-Lite models allow the most free requests a day. The larger Flash models are more accurate but allow far fewer.")
                 }
 
                 Section {
@@ -106,6 +114,8 @@ struct SettingsView: View {
                 Section {
                     Toggle("Send my voice samples with each dictation", isOn: model.binding(\.useSamples))
                     Stepper("\(model.settings.sampleCount) samples per dictation", value: model.binding(\.sampleCount), in: 0...20)
+                    Toggle("Learn from my corrections", isOn: model.binding(\.learnFromFixes))
+                        .accessibilityIdentifier("settings-learn")
                     Picker("Keep the microphone ready", selection: model.binding(\.keepMicMinutes)) {
                         Text("Off").tag(0)
                         Text("3 minutes").tag(3)

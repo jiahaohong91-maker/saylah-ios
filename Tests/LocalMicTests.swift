@@ -93,22 +93,34 @@ final class LocalMicTests: XCTestCase {
         // 1. One tap starts listening right in the keyboard. The app's microphone is never used.
         rig.tapMic()
         XCTAssertTrue(mic.attached)
-        XCTAssertEqual(rig.status, "Listening… tap to stop")
+        XCTAssertTrue(rig.status.hasPrefix("Listening 0:0"), "the keyboard shows it is listening, with a timer: \(rig.status)")
         XCTAssertFalse(Bridge.readState().isAlive, "the app was not needed")
         XCTAssertFalse(app.dictation.isBusy, "the app did not start recording")
+        XCTAssertFalse(rig.keyboard.cancelButton.isHidden, "Cancel is offered while it listens")
+        XCTAssertTrue(rig.keyboard.lastButton.isHidden)
 
         // 2. A second tap stops, the keyboard asks Gemini itself, and the text is typed.
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        rig.keyboard.poll()
+        XCTAssertTrue(rig.status.hasPrefix("Listening 0:0") && rig.status != "Listening 0:00", "the timer counts up: \(rig.status)")
+        XCTAssertFalse(rig.keyboard.meter.isHidden)
+        XCTAssertGreaterThan(rig.keyboard.meter.litBars, 0, "the meter shows the microphone is hearing sound")
         rig.tapMic()
         XCTAssertEqual(rig.status, "Writing…")
+        XCTAssertTrue(rig.keyboard.cancelButton.isHidden)
         XCTAssertFalse(mic.isCapturing, "the microphone is off as soon as stop is tapped")
         await waitUntil("the text is typed") { !rig.field.text.isEmpty }
         XCTAssertEqual(rig.field.text.trimmingCharacters(in: .whitespaces), FakeGeminiTransport.finalText)
         XCTAssertEqual(rig.status, "Typed")
 
-        // 3. Undo takes it back.
+        // 3. Undo takes it back, and Last types it again.
+        XCTAssertTrue(rig.keyboard.lastButton.isHidden, "Undo comes first")
         rig.keyboard.undoButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(rig.field.text, "")
+        XCTAssertFalse(rig.keyboard.lastButton.isHidden, "the last dictation can be typed again")
+        XCTAssertEqual(Bridge.readLast()?.exact, FakeGeminiTransport.transcript)
+        rig.keyboard.lastButton.sendActions(for: .touchUpInside)
+        XCTAssertEqual(rig.field.text.trimmingCharacters(in: .whitespaces), FakeGeminiTransport.finalText)
 
         // 4. The dictation reaches the app's History the next time the app looks.
         app.importKeyboardDictations()
@@ -117,6 +129,45 @@ final class LocalMicTests: XCTestCase {
         XCTAssertEqual(app.history.first?.source, "keyboard")
         app.importKeyboardDictations()
         XCTAssertEqual(app.history.count, before + 1, "nothing is added twice")
+        XCTAssertEqual(app.history.first?.model, "gemini-3.8-flash", "smart model order starts on the most accurate model")
+
+        // 5. Correcting what was heard teaches SayLah from the recording itself.
+        let id = try XCTUnwrap(app.history.first?.id)
+        XCTAssertTrue(app.canLearn(from: id), "the sound of a short dictation is kept for a while")
+        XCTAssertFalse(app.teach(entryID: id, exactWords: FakeGeminiTransport.transcript), "unchanged words teach nothing")
+        let corrected = FakeGeminiTransport.transcript.replacingOccurrences(of: "Davy", with: "Devi")
+        XCTAssertTrue(app.teach(entryID: id, exactWords: corrected))
+        let sample = app.samples.first { $0.id == "fix-" + id }
+        XCTAssertEqual(sample?.text, corrected)
+        XCTAssertEqual(sample?.learned, true)
+        XCTAssertTrue(Kit.readSamples().contains { $0.text == corrected }, "the keyboard gets the new sample for its next dictation")
+        app.deleteSample("fix-" + id)
+        app.deleteHistory(id)
+    }
+
+    func testCancelThrowsTheRecordingAway() async throws {
+        let mic = FakeMicrophone()
+        let rig = KeyboardRig { keyboard in
+            keyboard.localMicAllowed = true
+            keyboard.audioSourceOverride = mic
+        }
+        defer { rig.close() }
+        var config = Bridge.Config()
+        config.ready = true
+        config.hasKey = true
+        config.localMic = true
+        Bridge.writeConfig(config)
+
+        rig.tapMic()
+        XCTAssertTrue(mic.isCapturing)
+        try await Task.sleep(nanoseconds: 600_000_000)
+        rig.keyboard.cancelButton.sendActions(for: .touchUpInside)
+        XCTAssertFalse(mic.isCapturing, "the microphone stops at once")
+        XCTAssertEqual(rig.status, "Cancelled")
+        XCTAssertTrue(rig.keyboard.cancelButton.isHidden)
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(rig.field.text, "", "nothing is typed")
+        XCTAssertTrue(Kit.drain().isEmpty, "and nothing was sent or kept")
     }
 
     func testDismissingTheKeyboardStopsTheMicrophone() async throws {

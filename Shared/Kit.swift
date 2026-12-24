@@ -60,22 +60,56 @@ enum Kit {
         return dir
     }
 
-    static func post(_ entry: HistoryEntry) {
+    /// `wav` is the sound of a short dictation, kept so that correcting its
+    /// text in the app can become a voice sample.
+    static func post(_ entry: HistoryEntry, wav: Data? = nil) {
         guard let dir = inbox, let data = try? JSONEncoder().encode(entry) else { return }
-        try? data.write(to: dir.appendingPathComponent("\(entry.id).json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        if let wav = wav { try? wav.write(to: dir.appendingPathComponent("\(entry.id).wav"), options: options) }
+        try? data.write(to: dir.appendingPathComponent("\(entry.id).json"), options: options)
     }
 
     /// Returns what the keyboard left, oldest first, and empties the inbox.
-    static func drain() -> [HistoryEntry] {
+    static func drain() -> [(entry: HistoryEntry, wav: Data?)] {
         guard let dir = inbox,
               let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return [] }
-        var out: [HistoryEntry] = []
+        var out: [(entry: HistoryEntry, wav: Data?)] = []
         for file in files where file.pathExtension == "json" {
+            let sound = file.deletingPathExtension().appendingPathExtension("wav")
             if let data = try? Data(contentsOf: file), let entry = try? JSONDecoder().decode(HistoryEntry.self, from: data) {
-                out.append(entry)
+                out.append((entry, try? Data(contentsOf: sound)))
             }
             try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: sound)
         }
-        return out.sorted { $0.ts < $1.ts }
+        // Sounds left without their text (a write that was cut short) are not kept.
+        for file in files where file.pathExtension == "wav" { try? FileManager.default.removeItem(at: file) }
+        return out.sorted { $0.entry.ts < $1.entry.ts }
+    }
+
+    // MARK: which models are over their daily limit (shared by app and keyboard)
+
+    private static var memoryLimits = ModelLimits()
+
+    static func limits() -> ModelLimits {
+        if Bridge.container == nil { return memoryLimits }
+        return load("limits.json", ModelLimits.self) ?? ModelLimits()
+    }
+
+    /// Remembers that these models said their free daily limit is used up.
+    static func noteDailyLimits(_ models: [String]) {
+        if models.isEmpty { return }
+        var current = limits()
+        guard current.mark(models) else { return }
+        if Bridge.container == nil {
+            memoryLimits = current
+        } else {
+            save("limits.json", current)
+        }
+    }
+
+    static func clearLimits() {
+        memoryLimits = ModelLimits()
+        if let file = url("limits.json") { try? FileManager.default.removeItem(at: file) }
     }
 }

@@ -135,9 +135,10 @@ final class AppModel: ObservableObject {
         let waiting = Kit.drain()
         if waiting.isEmpty { return }
         let known = Set(store.history.map { $0.id })
-        for entry in waiting where !known.contains(entry.id) {
-            store.addHistory(entry)
-            if settings.saveToFolder { _ = FolderSaver.append(entry, includeOriginal: settings.saveOriginal) }
+        for item in waiting where !known.contains(item.entry.id) {
+            store.addHistory(item.entry)
+            if settings.learnFromFixes, let wav = item.wav { store.saveRecentAudio(id: item.entry.id, wav: wav) }
+            if settings.saveToFolder { _ = FolderSaver.append(item.entry, includeOriginal: settings.saveOriginal) }
         }
         history = store.history
     }
@@ -221,14 +222,87 @@ final class AppModel: ObservableObject {
         let c = Correction(heard: heard, meant: meant, note: note, always: always)
         guard saveCorrection(c) else { return false }
         if !c.heard.isEmpty {
+            let before = store.history.first { $0.id == entryID }?.transcript ?? ""
             let once = [Correction(heard: c.heard, meant: c.meant, always: true)]
             store.updateHistory(id: entryID) { e in
                 e.finalText = TextRules.applyAlways(e.finalText, corrections: once)
                 e.transcript = TextRules.applyAlways(e.transcript, corrections: once)
             }
             history = store.history
+            learn(entryID: entryID, heardBefore: before)
         }
         return true
+    }
+
+    // MARK: learning from corrections
+
+    /// True while SayLah still has the sound of this dictation to learn from.
+    func canLearn(from entryID: String) -> Bool {
+        settings.learnFromFixes && store.hasRecentAudio(id: entryID)
+    }
+
+    /// After a dictation's exact words were corrected: pairs its sound with
+    /// the corrected words as a new voice sample. Returns true if one was made.
+    @discardableResult
+    func learn(entryID: String, heardBefore: String) -> Bool {
+        guard settings.learnFromFixes, let entry = store.history.first(where: { $0.id == entryID }),
+              entry.transcript != heardBefore, store.hasRecentAudio(id: entryID) else { return false }
+        let score = Score.errorRate(reference: entry.transcript, hypothesis: heardBefore)
+        let missed = score.refTokens > 0 ? Double(score.errors) / Double(score.refTokens) : 0
+        guard store.learn(entryID: entryID, exactWords: entry.transcript, missed: missed) != nil else { return false }
+        samples = store.samples
+        syncKeyboardConfig()
+        return true
+    }
+
+    /// The user rewrote what they really said. Returns true if SayLah learned from it.
+    @discardableResult
+    func teach(entryID: String, exactWords: String) -> Bool {
+        let text = exactWords.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let entry = store.history.first(where: { $0.id == entryID }) else { return false }
+        let before = entry.transcript
+        if text == before { return false }
+        store.updateHistory(id: entryID) { e in
+            // When nothing had been tidied, what was typed is the same text.
+            if e.finalText == before { e.finalText = text }
+            e.transcript = text
+        }
+        history = store.history
+        return learn(entryID: entryID, heardBefore: before)
+    }
+
+    // MARK: sharing My words
+
+    /// Writes My words to a file that can be shared. Nil when there are none.
+    func wordsFile() -> URL? {
+        if corrections.isEmpty { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("SayLah words.json")
+        do {
+            try WordList.export(corrections).write(to: url, options: [.atomic])
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    func importWords(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            say("That file could not be read.")
+            return
+        }
+        let incoming = WordList.parse(data)
+        if incoming.isEmpty {
+            say("No words found in that file.")
+            return
+        }
+        let before = store.corrections.count
+        for c in incoming { _ = store.saveCorrection(Correction(heard: c.heard, meant: c.meant, note: c.note, always: c.always)) }
+        corrections = store.corrections
+        syncKeyboardConfig()
+        let added = corrections.count - before
+        say(added > 0 ? "\(added) words added" : "You already had all of those words")
     }
 
     // MARK: voice samples
@@ -440,6 +514,8 @@ final class AppModel: ObservableObject {
         FolderSaver.clearFolder()
         Bridge.clearResult()
         Kit.clear()
+        Kit.clearLimits()
+        Bridge.clearLast()
         _ = Kit.drain()
         hasKey = false
         settings = store.settings

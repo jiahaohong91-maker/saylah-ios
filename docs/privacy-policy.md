@@ -18,6 +18,10 @@ that belongs to you. Everything else stays on your iPhone.
   copy is left out of backups and is removed when you switch the setting off.
 - Your dictation history (the text, not the audio).
 - Your practice recordings and the sentences they belong to.
+- While "Learn from my corrections" is on, the sound of your 20 most recent
+  dictations of 30 seconds or less, so that a correction can become a voice
+  sample. Older ones are deleted automatically.
+- Voice notes you record, as text files in the Files app.
 - The words you teach it, your settings and the optional "About you" note.
 
 You can delete all of it at any time in Settings > Delete all my data, or by

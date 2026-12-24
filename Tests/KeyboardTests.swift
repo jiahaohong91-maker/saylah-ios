@@ -253,7 +253,7 @@ final class KeyboardTypingTests: XCTestCase {
         state.phase = .listening
         Bridge.writeState(state)
         rig.keyboard.poll()
-        XCTAssertEqual(rig.status, "Listening… tap to stop")
+        XCTAssertTrue(rig.status.hasPrefix("Listening 0:0"), "the keyboard shows it is listening, with a timer: \(rig.status)")
         XCTAssertEqual(rig.keyboard.micButton.accessibilityLabel, "Stop dictation")
 
         state.phase = .transcribing
