@@ -89,7 +89,9 @@ struct VoiceTrainingView: View {
                             Text(s.text)
                             HStack(spacing: 14) {
                                 Text(String(format: "%.1f s", s.durationSec))
-                                if let e = s.baselineErr {
+                                if s.learned == true {
+                                    Text("From a correction")
+                                } else if let e = s.baselineErr {
                                     Text("\(percent(e)) wrong untrained")
                                 }
                                 Spacer()

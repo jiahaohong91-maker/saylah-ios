@@ -193,7 +193,7 @@ final class SayLahDictationUITests: SayLahUITestCase {
         let save = app.buttons["fix-save"]
         reach(save)
         save.tap()
-        XCTAssertTrue(shows("Saved. SayLah will remember it.", timeout: 5), "saving the fix is confirmed")
+        XCTAssertTrue(shows("Saved. SayLah also learned from the recording.", timeout: 5), "saving the fix is confirmed, and the recording is learned from")
         app.navigationBars["Dictation"].buttons["Done"].tap()
         XCTAssertTrue(shows("Devi will bring"), "the entry in History is corrected straight away")
         XCTAssertFalse(shows("Davy will bring", timeout: 1))
@@ -213,13 +213,14 @@ final class SayLahDictationUITests: SayLahUITestCase {
         openTab("Voice")
         let record = app.buttons["train-record"]
         XCTAssertTrue(record.waitForExistence(timeout: 10))
+        XCTAssertTrue(shows("1 recorded"), "the corrected dictation is already there as a voice sample")
         snap("30-voice")
         for n in 1...2 {
             record.tap()
             sleep(2)
             if n == 1 { snap("31-voice-recording") }
             record.tap()
-            XCTAssertTrue(shows("\(n) recorded"), "practice sentence \(n) is saved")
+            XCTAssertTrue(shows("\(n + 1) recorded"), "practice sentence \(n) is saved")
         }
         snap("32-voice-recorded")
 
