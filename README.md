@@ -23,7 +23,7 @@ Gemini API key. There is no server: everything else stays on the phone.
 | `Tests` | Tests that run inside the app: the keyboard's keys, Chinese typing, and the keyboard-to-app hand-off. |
 | `UITests` | Walk-throughs of the app in the iPhone simulator, including whole dictations. |
 | `Tools` | Helpers used by the workflows (signing, screenshots, checks). |
-| `.github/workflows` | `engine.yml` runs the quick engine tests on every push. `ci.yml` is the full Mac test, started by hand. `accent-test.yml` tests real Singaporean speech. `testflight.yml` uploads to TestFlight. |
+| `.github/workflows` | `engine.yml` runs the quick engine tests on every push. `ci.yml` is the full Mac test, started by hand. `live-test.yml` plays recordings into Google's streaming speech model to measure live text. `accent-test.yml` tests real Singaporean speech. `testflight.yml` uploads to TestFlight. |
 | `Config/Shared.xcconfig` | The few values that identify your copy of the app. |
 | `docs` | Privacy policy draft, App Store notes, and a test checklist for a real iPhone. |
 
@@ -75,10 +75,11 @@ over on a private repository. Run it before every TestFlight upload.
 
 | Test | What it proves |
 |---|---|
-| Engine unit tests (31) | Request building, reply parsing, model fallback and smart model order, scoring, storage, word lists, learning from corrections, the live text messages, the instructions for notes and for changing your mind |
+| Engine unit tests (38) | Request building, reply parsing, model fallback and smart model order, scoring, storage, word lists, learning from corrections, the live text messages and the hand-over between stretches of a long dictation, the instructions for notes and for changing your mind |
 | Keyboard tests (12) | English typing, capitals, auto-correction and suggestions, your own words, numbers and symbols, Chinese pinyin including whole sentences, key sizes on four screen widths, dictation status and Undo |
 | Recording inside the keyboard (5) | One tap listens in the keyboard with a timer and sound meter, a second tap sends it and types the text, Undo, Last, the dictation reaches History and a correction becomes a voice sample; Cancel; the microphone stops when the keyboard is dismissed; the fall-back when recording is refused; nothing is set up when the setting is off |
 | Live text and hold to talk (7) | Words show on the keyboard while listening; the settled text is typed the moment speech ends and the tidied version then replaces it; it is not replaced if you have typed since; with "type at once" off the keyboard waits; the live text is kept when Gemini fails; a failed live connection does not stop the dictation; holding the mic key records until it is let go, and a quick tap still toggles. All with stand-ins for the microphone, Google's streaming model and Gemini |
+| Live text against Google | On the Mac, the app's own live-text code and Apple's web socket are run against Google's real streaming service with recordings of Singaporean speakers, including one dictation of over a minute. Needs the `GEMINI_API_KEY` secret; a failure is reported but does not stop the build |
 | App features (2) | A voice note is written up and saved as a file; My words can be shared and imported |
 | Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
 | Simulator walk-throughs (4) | First-run setup, every tab, dictating, fixing a word, practice recordings, the accuracy check, opening by the keyboard's link |

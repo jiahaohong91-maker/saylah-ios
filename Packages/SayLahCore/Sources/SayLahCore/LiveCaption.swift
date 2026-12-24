@@ -1,9 +1,8 @@
 import Foundation
-import SayLahCore
 
 /// The connection live text travels over. The automated tests use a stand-in.
 @MainActor
-protocol LiveSocket: AnyObject {
+public protocol LiveSocket: AnyObject {
     var onMessage: ((Data) -> Void)? { get set }
     /// The connection ended or could not be made.
     var onClosed: (() -> Void)? { get set }
@@ -12,17 +11,20 @@ protocol LiveSocket: AnyObject {
     func close()
 }
 
+#if canImport(Darwin)
 /// A web socket to Google. The address carries the Gemini key, so nothing
 /// here logs or shows the address or the errors that might quote it.
 @MainActor
-final class WebLiveSocket: LiveSocket {
-    var onMessage: ((Data) -> Void)?
-    var onClosed: (() -> Void)?
+public final class WebLiveSocket: LiveSocket {
+    public var onMessage: ((Data) -> Void)?
+    public var onClosed: (() -> Void)?
     private var session: URLSession?
     private var task: URLSessionWebSocketTask?
     private var generation = 0
 
-    func open(_ url: URL) {
+    public init() {}
+
+    public func open(_ url: URL) {
         close()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
@@ -67,11 +69,11 @@ final class WebLiveSocket: LiveSocket {
         listen(task, generation: generation)
     }
 
-    func send(_ text: String) {
+    public func send(_ text: String) {
         task?.send(.string(text)) { _ in }
     }
 
-    func close() {
+    public func close() {
         generation += 1
         task?.cancel(with: .normalClosure, reason: nil)
         task = nil
@@ -79,6 +81,7 @@ final class WebLiveSocket: LiveSocket {
         session = nil
     }
 }
+#endif
 
 /// Live text for one dictation: sends the sound to Gemini's streaming speech
 /// model as it is recorded and keeps the text it sends back.
@@ -86,15 +89,17 @@ final class WebLiveSocket: LiveSocket {
 /// This is an extra on top of the recording, never a requirement: if the
 /// connection fails, the dictation carries on and is written up as before.
 @MainActor
-final class LiveCaption {
+public final class LiveCaption {
     /// Called whenever the text changes.
-    var onText: ((String) -> Void)?
+    public var onText: ((String) -> Void)?
     /// Called once if live text stops working.
-    var onFailed: (() -> Void)?
+    public var onFailed: (() -> Void)?
 
-    private(set) var failed = false
+    public private(set) var failed = false
     /// For showing: includes Google's current guess, which may still change.
-    var text: String { page.text }
+    public var text: String { page.text }
+    /// How many times a long dictation has been split into a new stretch.
+    public private(set) var splits = 0
 
     private let socket: LiveSocket
     private var page = LiveText.Page()
@@ -121,11 +126,11 @@ final class LiveCaption {
     /// Sound waits at most this long for the connection (about 10 s of speech).
     private static let mostWaiting = 110
 
-    init(socket: LiveSocket) {
+    public init(socket: LiveSocket) {
         self.socket = socket
     }
 
-    func start(url: URL, vocabulary: [String]) {
+    public func start(url: URL, vocabulary: [String]) {
         socket.onMessage = { [weak self] data in self?.receive(data) }
         socket.onClosed = { [weak self] in self?.connectionLost() }
         socket.open(url)
@@ -134,7 +139,7 @@ final class LiveCaption {
     }
 
     /// More recorded sound (16 kHz, 16-bit, mono).
-    func feed(_ pcm: Data) {
+    public func feed(_ pcm: Data) {
         guard !over, !failed, !ended else { return }
         pending.append(pcm)
         while pending.count >= LiveText.pieceBytes {
@@ -145,6 +150,7 @@ final class LiveCaption {
                 socket.send(LiveText.speechEnds)
                 stretchesEnded += 1
                 holding = true
+                splits += 1
                 answersAtHold = settledSeen + doneSeen
                 holdUntil = Date().addingTimeInterval(2)
                 waiting = [LiveText.speechStarts]
@@ -173,7 +179,7 @@ final class LiveCaption {
     /// Speech has ended. Waits a moment for Google to settle the last words
     /// and returns the settled text (empty if live text was not working).
     /// Google's unsettled guesses are never returned: they can be wrong.
-    func finish(wait: TimeInterval) async -> String {
+    public func finish(wait: TimeInterval) async -> String {
         guard !over, !failed else { return failed ? "" : page.settled }
         let deadline = Date().addingTimeInterval(wait)
         // A stretch has only just ended: let Google answer before the rest is sent.
@@ -198,7 +204,7 @@ final class LiveCaption {
     }
 
     /// Ends the session without waiting.
-    func cancel() {
+    public func cancel() {
         guard !over else { return }
         over = true
         socket.onMessage = nil

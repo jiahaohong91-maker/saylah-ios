@@ -18,6 +18,10 @@ on:
         options:
           - macos-26
           - macos-26-intel
+      live:
+        description: "Also run live text against Google with the saved Gemini key (about 3 minutes; uses a little of the free allowance)."
+        type: boolean
+        default: true
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -40,6 +44,25 @@ jobs:
         run: |
           set -o pipefail
           swift test --package-path Packages/SayLahCore 2>&1 | tee engine-tests.log
+      # The app's own live-text code and Apple's own web socket, against
+      # Google's real streaming service, with real Singaporean recordings.
+      # A failure here does not stop the build: Google being busy is not a bug.
+      - name: Live text against Google, through the app's own code
+        if: ${{ inputs.live }}
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then echo "No GEMINI_API_KEY secret is saved, so this was skipped."; exit 0; fi
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py download "$RUNNER_TEMP/raw"
+          mkdir -p "$RUNNER_TEMP/samples"
+          cp "$RUNNER_TEMP/raw/manifest.json" "$RUNNER_TEMP/samples/"
+          for f in "$RUNNER_TEMP"/raw/*.wav; do
+            afconvert -f WAVE -d LEI16@16000 -c 1 "$f" "$RUNNER_TEMP/samples/$(basename "$f")"
+          done
+          swift run --package-path Packages/SayLahCore LiveCheck "$RUNNER_TEMP/samples"
       - name: Generate the Xcode project
         run: |
           brew install xcodegen
