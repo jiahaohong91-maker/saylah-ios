@@ -83,6 +83,17 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        WhisperView()
+                    } label: {
+                        LabeledContent("Whisper on this iPhone", value: model.whisperDownloaded ? "Downloaded" : "Not downloaded")
+                    }
+                    .accessibilityIdentifier("settings-whisper")
+                } footer: {
+                    Text("A speech model that listens on the phone itself: no daily limit, and no signal needed for the listening. A one-time download of about \(OnDevice.downloadMB) MB.")
+                }
+
+                Section {
                     Picker("Tidy-up", selection: model.binding(\.tidy)) {
                         ForEach(TidyLevel.allCases, id: \.self) { Text($0.label).tag($0) }
                     }

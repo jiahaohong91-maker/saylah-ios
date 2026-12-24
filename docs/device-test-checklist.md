@@ -65,6 +65,18 @@ With Settings > Keyboard > "Record inside the keyboard" switched off:
 - [ ] Chat / Work / As said changes how the same sentence comes out
 - [ ] It works in WhatsApp, Claude, Grok and Notes
 
+## Whisper on this iPhone
+- [ ] Settings > Whisper on this iPhone > Download finishes (about 630 MB) and the model shows as on this iPhone
+- [ ] The first load finishes and "Time to load" appears under "In the app"
+- [ ] "Test with my last dictation" shows what Whisper heard and how long it took
+- [ ] Set to "For every dictation": a dictation in the app comes back, and History shows "whisper-large-v3-turbo + ..." as the model
+- [ ] A spoken list ("there are three parts, number one...") still comes out as a numbered list
+- [ ] Mixed English and Mandarin: note what Whisper does with the Mandarin parts
+- [ ] In flight mode, a dictation in the app still types the words (untidied) and says so
+- [ ] "Try it in the keyboard", then bring up the keyboard in another app and wait: note whether it says Works or Does not work, and the memory figures
+- [ ] If it works in the keyboard: with "For every dictation", a keyboard dictation types text without leaving the app you are in
+- [ ] If the keyboard vanishes during the trial, it comes back and typing still works
+
 ## Things that should not happen
 - [ ] The orange microphone dot does not stay on after the keep-ready time ends
 - [ ] A phone call during dictation does not crash the app

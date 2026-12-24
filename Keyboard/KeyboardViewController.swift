@@ -110,6 +110,11 @@ final class KeyboardViewController: UIInputViewController {
         styleChosen = defaults.string(forKey: "style") != nil
         chinese = defaults.bool(forKey: "chinese")
         loadConfig()
+        // Whisper on this iPhone, if the app has downloaded it (see OnDevice.swift).
+        #if !SAYLAH_TESTS
+        if OnDevice.makeModel == nil { OnDevice.makeModel = { WhisperSpeechModel() } }
+        #endif
+        OnDevice.keyboardStarted()
         buildTopBar()
         buildRows()
         buildPreview()
@@ -148,6 +153,14 @@ final class KeyboardViewController: UIInputViewController {
         // Get the recorder ready now, so the first mic tap starts at once.
         _ = prepareLocalMic(config: config)
         poll()
+        // If the app asked for it: see whether Whisper can be loaded inside the keyboard.
+        Task { await OnDevice.keyboardTrialIfAsked() }
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        // iOS closes a keyboard that holds too much memory; Whisper can be loaded again when needed.
+        if !(local?.isBusy ?? false) { Task { await OnDevice.unload() } }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

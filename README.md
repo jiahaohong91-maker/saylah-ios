@@ -23,7 +23,7 @@ Gemini API key. There is no server: everything else stays on the phone.
 | `Tests` | Tests that run inside the app: the keyboard's keys, Chinese typing, and the keyboard-to-app hand-off. |
 | `UITests` | Walk-throughs of the app in the iPhone simulator, including whole dictations. |
 | `Tools` | Helpers used by the workflows (signing, screenshots, checks). |
-| `.github/workflows` | `engine.yml` runs the quick engine tests on every push. `ci.yml` is the full Mac test, started by hand. `live-test.yml` plays recordings into Google's streaming speech model to measure live text. `accent-test.yml` tests real Singaporean speech. `testflight.yml` uploads to TestFlight. |
+| `.github/workflows` | `engine.yml` runs the quick engine tests on every push. `ci.yml` is the full Mac test, started by hand. `live-test.yml` plays recordings into Google's streaming speech model to measure live text. `whisper-test.yml` compares Whisper with Gemini, and `tidy-test.yml` checks lists, paragraphs and shortening with real Gemini. `accent-test.yml` tests real Singaporean speech. `testflight.yml` uploads to TestFlight. |
 | `Config/Shared.xcconfig` | The few values that identify your copy of the app. |
 | `docs` | Privacy policy draft, App Store notes, and a test checklist for a real iPhone. |
 
@@ -75,11 +75,12 @@ over on a private repository. Run it before every TestFlight upload.
 
 | Test | What it proves |
 |---|---|
-| Engine unit tests (38) | Request building, reply parsing, model fallback and smart model order, scoring, storage, word lists, learning from corrections, the live text messages and the hand-over between stretches of a long dictation, the instructions for notes and for changing your mind |
+| Engine unit tests (46) | Request building, reply parsing, model fallback and smart model order, who listens when (Gemini, Whisper, the live text) and what is typed when Gemini fails or there is no signal, scoring, storage, word lists, learning from corrections, the live text messages and the hand-over between stretches of a long dictation, the instructions for notes and for changing your mind |
 | Keyboard tests (12) | English typing, capitals, auto-correction and suggestions, your own words, numbers and symbols, Chinese pinyin including whole sentences, key sizes on four screen widths, dictation status and Undo |
 | Recording inside the keyboard (5) | One tap listens in the keyboard with a timer and sound meter, a second tap sends it and types the text, Undo, Last, the dictation reaches History and a correction becomes a voice sample; Cancel; the microphone stops when the keyboard is dismissed; the fall-back when recording is refused; nothing is set up when the setting is off |
 | Live text and hold to talk (7) | Words show on the keyboard while listening; the settled text is typed the moment speech ends and the tidied version then replaces it; it is not replaced if you have typed since; with "type at once" off the keyboard waits; the live text is kept when Gemini fails; a failed live connection does not stop the dictation; holding the mic key records until it is let go, and a quick tap still toggles. All with stand-ins for the microphone, Google's streaming model and Gemini |
 | Live text against Google | On the Mac, the app's own live-text code and Apple's web socket are run against Google's real streaming service with recordings of Singaporean speakers, including one dictation of over a minute. Needs the `GEMINI_API_KEY` secret; a failure is reported but does not stop the build |
+| Whisper on the phone (4) | With a stand-in for the model: Whisper listens in the keyboard once the best Gemini models are used up and only the words go to Flash-Lite; with no signal the words are typed as heard; a keyboard that iOS closed twice stops trying and can be asked again; in the app, from downloaded to tested to deleted |
 | App features (2) | A voice note is written up and saved as a file; My words can be shared and imported |
 | Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
 | Simulator walk-throughs (4) | First-run setup, every tab, dictating, fixing a word, practice recordings, the accuracy check, opening by the keyboard's link |
@@ -138,7 +139,8 @@ know before building on it:
   and your own words would have to be fixed in a text step afterwards.
 
 This was run on a Linux machine with the full-size models, so it says what
-Whisper hears, not how it runs on a phone. Nothing in the app uses Whisper yet.
+Whisper hears, not how it runs on a phone. The app can now use Whisper (next
+section), but that has not run on a real iPhone.
 
 ## Singlish words
 
@@ -147,6 +149,47 @@ everyday Singlish words with the spelling SayLah types and the other
 spellings people use. Gemini is given the list with every dictation, and the
 accuracy check counts every spelling of a word as the same word. A person's
 own My words always win over this list.
+
+## Who listens: Gemini, Whisper on the phone, or the live text
+
+Gemini's two most accurate models hear best but allow few free requests a
+day. So that dictation stays good when they run out, something else can do
+the listening, and Gemini then only tidies the words (lists, paragraphs,
+shortening), as a small text request to a Flash-Lite model, which has the
+large allowance. The order is decided in one place, `WriteUp.swift`:
+
+1. **Whisper on this iPhone**, if its model has been downloaded (Settings >
+   Whisper on this iPhone; about 630 MB, once) and it is set to listen. By
+   default that is when both of the best Gemini models are used up for the
+   day, or Gemini cannot be reached. It can also be set to every dictation,
+   or never.
+2. Otherwise, when the best models are used up, **the live text**: Gemini's
+   streaming model has already heard the recording, and in testing it heard
+   about as well as the best model.
+3. Otherwise **Gemini hears the recording**, with whichever model is left.
+
+With no signal, Whisper's words are typed as heard, without tidy-up.
+
+Whisper runs through WhisperKit. It writes one language per recording, so its
+choice is narrowed to English or Mandarin (left alone it took Singaporean
+English for Malay), and it is given no word list (in testing a hint made it
+worse).
+
+**Inside the keyboard** is the open question. A keyboard is allowed far less
+memory than an app and iOS closes one that uses too much. Every use of
+Whisper in the keyboard is marked before it starts; a mark still there at
+the next start means iOS closed the keyboard, and after two such stops the
+keyboard stops trying and uses the live text or Gemini instead. The Whisper
+screen has a "Try it in the keyboard" button and shows the result, with the
+load time and the memory iOS left it. None of this has run on a real iPhone;
+the automated tests use a stand-in for the model.
+
+`tidy-test.yml` (started by hand) checks the tidy-from-text step with real
+Gemini: on 24 December 2026, Flash-Lite turned a spoken list into a numbered
+list (in English and in mixed Mandarin and English), split two topics into
+two paragraphs, shortened a rambling message while keeping its time, amount
+and name, and applied a change of mind. Five of six cases; the miss was a
+short all-lowercase message left without its capital letter.
 
 ## Which Gemini model
 
@@ -322,6 +365,14 @@ is what SayLah's keyboard does and does not do.
   refuses other apps. iCloud Drive and "On My iPhone" work.
 
 ## Credits
+
+Whisper on the phone runs through WhisperKit by Argmax (MIT),
+https://github.com/argmaxinc/WhisperKit. The Whisper model is by OpenAI (MIT);
+its iPhone version is downloaded from
+https://huggingface.co/argmaxinc/whisperkit-coreml when the user asks for it.
+The mixed-language test recordings come from ASCEND (CC BY-SA 4.0),
+https://huggingface.co/datasets/CAiRE/ASCEND; they are fetched when the test
+runs and are not stored here.
 
 Chinese word list derived from jieba (MIT) with pinyin from pypinyin (MIT).
 See `Tools/build_pinyin_db.py`.

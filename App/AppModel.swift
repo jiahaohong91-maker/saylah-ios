@@ -33,6 +33,16 @@ final class AppModel: ObservableObject {
     @Published private(set) var checkSummary: CheckSummary?
     private var checkTask: Task<Void, Never>?
 
+    // Whisper on this iPhone (see Shared/OnDevice.swift)
+    @Published private(set) var whisper = OnDevice.read()
+    @Published private(set) var whisperDownloaded = OnDevice.isDownloaded
+    /// 0...1 while the model is downloading.
+    @Published private(set) var whisperProgress: Double?
+    /// The model is being prepared or is listening.
+    @Published private(set) var whisperBusy = false
+    @Published private(set) var whisperProblem = ""
+    @Published private(set) var whisperTest = ""
+
     static var isUITest: Bool { TestSupport.isUITest }
 
     private init() {
@@ -58,6 +68,10 @@ final class AppModel: ObservableObject {
         samples = st.samples
         hasKey = TestSupport.fake ? true : (AppModel.isUITest ? false : !Keychain.readKey().isEmpty)
         checkSummary = st.lastCheck()
+        // The real Whisper model; the automated tests supply a stand-in when they need one.
+        if !TestSupport.fake && !AppModel.isUITest && OnDevice.makeModel == nil {
+            OnDevice.makeModel = { WhisperSpeechModel() }
+        }
         syncKeyboardConfig()
         importKeyboardDictations()
     }
@@ -506,6 +520,88 @@ final class AppModel: ObservableObject {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 
+    // MARK: Whisper on this iPhone
+
+    func refreshWhisper() {
+        whisper = OnDevice.read()
+        whisperDownloaded = OnDevice.isDownloaded
+    }
+
+    /// Fetches the model (about 630 MB, once), then loads it for the first
+    /// time, which prepares it for this iPhone and can take a while.
+    func downloadWhisper() {
+        guard whisperProgress == nil, !whisperBusy else { return }
+        whisperProblem = ""
+        whisperTest = ""
+        whisperProgress = 0
+        UIApplication.shared.isIdleTimerDisabled = true
+        Task {
+            do {
+                let folder = try await WhisperSpeechModel.download { fraction in
+                    Task { @MainActor in
+                        if AppModel.shared.whisperProgress != nil { AppModel.shared.whisperProgress = min(0.99, max(0, fraction)) }
+                    }
+                }
+                OnDevice.downloaded(to: folder)
+                whisperProgress = nil
+                whisperBusy = true
+                refreshWhisper()
+                do {
+                    try await OnDevice.loadInApp()
+                } catch {
+                    whisperProblem = "Downloaded, but it could not be loaded: \(error.localizedDescription)"
+                }
+            } catch {
+                whisperProblem = "The download did not finish: \(error.localizedDescription) Tap Download to carry on."
+            }
+            whisperProgress = nil
+            whisperBusy = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            refreshWhisper()
+        }
+    }
+
+    func deleteWhisper() {
+        guard whisperProgress == nil, !whisperBusy else { return }
+        Task {
+            await OnDevice.unload()
+            OnDevice.delete()
+            whisperTest = ""
+            whisperProblem = ""
+            refreshWhisper()
+        }
+    }
+
+    /// Runs Whisper on the most recent dictation whose sound is still kept, to show what it hears and how fast.
+    func testWhisper() {
+        guard !whisperBusy, whisperProgress == nil else { return }
+        guard let entry = history.first(where: { store.hasRecentAudio(id: $0.id) }),
+              let wav = store.recentAudio(id: entry.id), wav.count > 44 else {
+            whisperTest = "Dictate something short in the app first (with \"Learn from my corrections\" on), then come back and test."
+            return
+        }
+        whisperBusy = true
+        whisperTest = "Listening to your last dictation…"
+        Task {
+            do {
+                // The sound follows the 44-byte header of the saved recording.
+                let heard = try await OnDevice.hearInApp(pcm16: Data(wav.dropFirst(44)))
+                whisperTest = "Whisper heard: \(heard.isEmpty ? "(nothing)" : heard)\n\nGemini's exact words were: \(entry.transcript)"
+            } catch {
+                whisperTest = "It could not run: \(error.localizedDescription)"
+            }
+            whisperBusy = false
+            refreshWhisper()
+        }
+    }
+
+    /// Asks the keyboard to try loading Whisper the next time it shows.
+    func askWhisperKeyboardTrial() {
+        OnDevice.askKeyboardTrial()
+        Signal.post(Bridge.signal(Bridge.changedSignal))
+        refreshWhisper()
+    }
+
     func deleteEverything() {
         cancelCheck()
         dictation.cancel()
@@ -518,6 +614,10 @@ final class AppModel: ObservableObject {
         Kit.clearLimits()
         Bridge.clearLast()
         _ = Kit.drain()
+        OnDevice.delete()
+        whisperTest = ""
+        whisperProblem = ""
+        refreshWhisper()
         hasKey = false
         settings = store.settings
         history = store.history

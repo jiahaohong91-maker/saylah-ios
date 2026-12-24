@@ -244,8 +244,6 @@ final class LocalDictation {
         let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(),
                                      references: samples.map { Prompt.Reference(text: $0.text, base64: $0.base64) })
         let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase)
-        // Smart model order: best model first, skipping any that are over today's free limit.
-        let order = ModelPlan.order(s, limits: Kit.limits())
 
         func spaced(_ text: String) -> String {
             (s.trailingSpace && !text.hasSuffix("\n") && !text.hasSuffix(" ")) ? text + " " : text
@@ -283,8 +281,15 @@ final class LocalDictation {
             return heard
         }
 
+        // Whisper on this iPhone, where the keyboard can run it and the settings allow it.
+        var whisper: (@Sendable () async throws -> String)?
+        if s.onDevice != .off, OnDevice.usableInKeyboard {
+            whisper = { try await OnDevice.hearInKeyboard(pcm16: audio) }
+        }
         do {
-            let r = try await gemini.generate(apiKey: pack.key, models: order, system: system, parts: parts, thinking: s.thinking)
+            // Who listens (Gemini, Whisper here, or the live text) is decided in WriteUp.
+            let r = try await WriteUp.run(client: gemini, apiKey: pack.key, settings: s, limits: Kit.limits(), system: system, audioParts: parts,
+                                          onDevice: whisper, liveText: { await heardTask.value })
             Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: pack.corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: pack.corrections)
@@ -302,36 +307,37 @@ final class LocalDictation {
                 return
             }
             let out = keep(transcript: transcript, finalText: finalText, model: r.model, truncated: r.truncated)
+            // The words are as heard when the tidy-up could not be done: say so, and why.
+            var note = ""
+            if !r.tidied {
+                switch r.listener {
+                case .liveText: note = (typedEarly != nil ? "Kept the live text. " : "Typed the live text. ") + r.problem
+                case .onDevice: note = "Typed as heard on this iPhone, not tidied. " + r.problem
+                case .gemini: break
+                }
+            }
             if let typedEarly = typedEarly {
                 let unchanged = current == job
                 settle(job: current)
                 if unchanged, out != typedEarly { onBetterText?(typedEarly, out) }
+                if unchanged, !note.isEmpty { onNote?(note) }
                 return
             }
             guard current == job else { return }
             endLiveText()
             phase = .idle
             onText?(out)
+            if !note.isEmpty { onNote?(note) }
         } catch {
             if let problem = error as? GeminiError { Kit.noteDailyLimits(problem.dailyLimited) }
-            // Gemini could not write it up. If the live text heard the words, use that instead of losing them.
-            let heard = await heardTask.value
             if early?.job == current {
-                // Already typed. Keep it, and say why it was not tidied.
-                _ = keep(transcript: heard, finalText: heard, model: LiveText.model, truncated: false)
+                // The live text is already typed; nothing better could be made.
                 let stillHere = current == job
                 settle(job: current)
                 if stillHere { onNote?("Kept the live text. \(error.localizedDescription)") }
-            } else if !heard.isEmpty {
-                let out = keep(transcript: heard, finalText: heard, model: LiveText.model, truncated: false)
-                guard current == job else { return }
-                endLiveText()
-                phase = .idle
-                onText?(out)
-                onNote?("Typed the live text. \(error.localizedDescription)")
-            } else {
-                finishWithProblem(error.localizedDescription, job: current)
+                return
             }
+            finishWithProblem(error.localizedDescription, job: current)
         }
     }
 

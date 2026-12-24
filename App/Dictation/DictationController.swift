@@ -213,11 +213,15 @@ final class DictationController: ObservableObject {
         let system = Prompt.systemInstruction(o)
         let wav = Wav.encode(pcm16: pcm)
         let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(), references: refs)
-        // Smart model order: best model first, skipping any that are over today's free limit.
-        let order = ModelPlan.order(s, limits: Kit.limits())
+        // Whisper on this iPhone, once its model is downloaded and the settings allow it.
+        var whisper: (@Sendable () async throws -> String)?
+        if s.onDevice != .off, OnDevice.usableInApp {
+            whisper = { try await OnDevice.hearInApp(pcm16: pcm) }
+        }
         do {
-            let r = try await model.gemini.generate(apiKey: Keychain.readKey(), models: order, system: system, parts: parts, thinking: s.thinking,
-                                                    timeout: isNote ? 240 : 90)
+            // Who listens (Gemini with the best model that has allowance left, or Whisper here) is decided in WriteUp.
+            let r = try await WriteUp.run(client: model.gemini, apiKey: Keychain.readKey(), settings: s, limits: Kit.limits(),
+                                          system: system, audioParts: parts, onDevice: whisper, timeout: isNote ? 240 : 90)
             Kit.noteDailyLimits(r.dailyLimited)
             if id != jobID { return }
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
@@ -236,6 +240,9 @@ final class DictationController: ObservableObject {
             lastTranscript = transcript
             lastWasNote = isNote
             var note = r.fallbackFrom.isEmpty ? "" : "Used \(r.model) because the model before it was busy or over its limit. "
+            if r.listener == .onDevice {
+                note += r.tidied ? "Heard by Whisper on this iPhone. " : "Typed as heard by Whisper on this iPhone, not tidied. \(r.problem) "
+            }
             if r.truncated { note += "The message was cut short. " }
             if isNote {
                 note += FolderSaver.saveNote(entry) ?? "Saved to Files, in \(FolderSaver.folderName) > Notes."

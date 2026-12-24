@@ -38,6 +38,8 @@ public enum WriteUp {
         public var tidied = true
         /// Why the tidy-up or Gemini's own hearing failed, when it did.
         public var problem = ""
+        /// Models that were tried before the one that answered.
+        public var fallbackFrom: [String] = []
 
         public init(transcript: String, finalText: String, model: String, listener: Listener) {
             self.transcript = transcript
@@ -71,7 +73,7 @@ public enum WriteUp {
                            system: String, audioParts: [Prompt.Part],
                            onDevice: (@Sendable () async throws -> String)? = nil,
                            liveText: (@Sendable () async -> String)? = nil,
-                           now: Date = Date()) async throws -> Outcome {
+                           timeout: TimeInterval = 90, now: Date = Date()) async throws -> Outcome {
         var limited: [String] = []
         func note(_ models: [String]) {
             for m in models where !limited.contains(m) { limited.append(m) }
@@ -120,10 +122,11 @@ public enum WriteUp {
         // 3. Gemini hears the recording.
         do {
             let r = try await client.generate(apiKey: apiKey, models: ModelPlan.order(settings, limits: limits, now: now),
-                                              system: system, parts: audioParts, thinking: settings.thinking)
+                                              system: system, parts: audioParts, thinking: settings.thinking, timeout: timeout)
             note(r.dailyLimited)
             var out = Outcome(transcript: r.transcript, finalText: r.finalText, model: r.model, listener: .gemini)
             out.truncated = r.truncated
+            out.fallbackFrom = r.fallbackFrom
             out.dailyLimited = limited
             return out
         } catch {

@@ -22,6 +22,11 @@ settings:
 packages:
   SayLahCore:
     path: Packages/SayLahCore
+  # Runs the Whisper speech model on the phone (MIT License). The model itself
+  # is not part of the app: it is downloaded once, when the user asks for it.
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit
+    exactVersion: 1.2.0
 targets:
   SayLah:
     type: application
@@ -34,6 +39,8 @@ targets:
       - path: Shared
     dependencies:
       - package: SayLahCore
+      - package: WhisperKit
+        product: WhisperKit
       - target: SayLahKeyboard
     settings:
       base:
@@ -57,6 +64,8 @@ targets:
     dependencies:
       # The keyboard uses the same engine as the app when it records by itself.
       - package: SayLahCore
+      - package: WhisperKit
+        product: WhisperKit
       - sdk: libsqlite3.tbd
     settings:
       base:
@@ -86,6 +95,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: $(TEST_HOST)
+        # The tests use a stand-in for Whisper, so this bundle never links WhisperKit.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) SAYLAH_TESTS
   SayLahUITests:
     type: bundle.ui-testing
     platform: iOS

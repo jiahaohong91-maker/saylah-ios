@@ -23,6 +23,8 @@ that belongs to you. Everything else stays on your iPhone.
   sample. Older ones are deleted automatically.
 - Voice notes you record, as text files in the Files app.
 - The words you teach it, your settings and the optional "About you" note.
+- The Whisper speech model, if you download it, in the storage SayLah shares
+  with its keyboard. It is left out of backups.
 
 You can delete all of it at any time in Settings > Delete all my data, or by
 deleting the app.
@@ -43,7 +45,8 @@ content to improve its products and people at Google may review it. Do not
 dictate confidential, medical or other sensitive information on a free key.
 See https://ai.google.dev/gemini-api/terms.
 
-Nothing is sent anywhere else. SayLah contains no advertising, no analytics
+Nothing is sent anywhere else, apart from the one-time download described
+under "Whisper on this iPhone". SayLah contains no advertising, no analytics
 and no tracking.
 
 ## Live text
@@ -55,6 +58,20 @@ same Google service, with the same key and under the same terms. If you tap
 Cancel, sending stops at once and nothing is typed or kept, but the sound
 sent up to that moment has already reached Google. Switch the setting off
 and nothing is sent until you stop.
+
+## Whisper on this iPhone
+
+If you choose to download Whisper (Settings > Whisper on this iPhone), the
+model file is fetched once from Hugging Face (huggingface.co), which, like
+any website, sees your iPhone's internet address when it is downloaded. Nothing
+about you or your dictations is sent to it.
+
+When Whisper does the listening, the recording stays on your iPhone. Only the
+words it heard are sent to Gemini, as text, to be tidied, together with the
+words you have taught it and your "About you" note. With no connection,
+nothing is sent at all. If live text is on, the sound still goes to Gemini
+while you speak; switch live text off if you want Whisper's recordings to
+stay entirely on the phone.
 
 ## The keyboard and "Allow Full Access"
 
