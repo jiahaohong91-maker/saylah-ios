@@ -101,11 +101,13 @@ public final class FileStore {
     public func deleteHistory(id: String) {
         history.removeAll { $0.id == id }
         write("history", history)
+        deleteRecentAudio(id: id)
     }
 
     public func clearHistory() {
         history = []
         write("history", history)
+        deleteAllRecentAudio()
     }
 
     // MARK: corrections
@@ -151,6 +153,72 @@ public final class FileStore {
         }
         for old in samples where old.text == t { try? fm.removeItem(at: samplePath(old.id)) }
         samples.removeAll { $0.text == t }
+        samples.append(s)
+        write("samples", samples)
+        return s
+    }
+
+    // MARK: learning from corrections
+
+    private var recentDir: URL { dir.appendingPathComponent("recent", isDirectory: true) }
+
+    private func recentPath(_ id: String) -> URL {
+        recentDir.appendingPathComponent(id + ".wav")
+    }
+
+    /// Keeps the sound of a short dictation for a while, so that correcting
+    /// its text later can teach SayLah how the speaker said it. Only the
+    /// newest few are kept.
+    public func saveRecentAudio(id: String, wav: Data, keep: Int = 20) {
+        if id.isEmpty || wav.isEmpty { return }
+        try? fm.createDirectory(at: recentDir, withIntermediateDirectories: true)
+        try? wav.write(to: recentPath(id), options: [.atomic])
+        let files = ((try? fm.contentsOfDirectory(at: recentDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "wav" }
+        if files.count <= keep { return }
+        let dated = files.map { url -> (URL, Date) in
+            (url, ((try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate) ?? .distantPast)
+        }
+        for (url, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(keep) { try? fm.removeItem(at: url) }
+    }
+
+    public func recentAudio(id: String) -> Data? {
+        try? Data(contentsOf: recentPath(id))
+    }
+
+    public func hasRecentAudio(id: String) -> Bool {
+        fm.fileExists(atPath: recentPath(id).path)
+    }
+
+    public func deleteRecentAudio(id: String) {
+        try? fm.removeItem(at: recentPath(id))
+    }
+
+    public func deleteAllRecentAudio() {
+        try? fm.removeItem(at: recentDir)
+    }
+
+    /// Turns a corrected dictation into a voice sample: its sound plus the
+    /// words the speaker really said. Correcting the same dictation again
+    /// replaces the sample. `missed` is how much of it Gemini got wrong, so
+    /// the samples it struggled with most are sent first.
+    @discardableResult
+    public func learn(entryID: String, exactWords: String, missed: Double) -> VoiceSample? {
+        let text = exactWords.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let wav = recentAudio(id: entryID) else { return nil }
+        let seconds = Wav.duration(wav: wav)
+        if seconds < 0.6 || seconds > 30 { return nil }
+        let id = "fix-" + entryID
+        var s = VoiceSample(id: id, text: text, durationSec: (seconds * 10).rounded() / 10)
+        s.learned = true
+        s.baselineErr = max(0.2, min(1, missed))
+        do {
+            try wav.write(to: samplePath(id), options: [.atomic])
+        } catch {
+            return nil
+        }
+        for old in samples where old.id != id && old.text == text { try? fm.removeItem(at: samplePath(old.id)) }
+        samples.removeAll { $0.id == id || $0.text == text }
         samples.append(s)
         write("samples", samples)
         return s
@@ -216,6 +284,7 @@ public final class FileStore {
 
     public func wipeAll() {
         deleteAllSamples()
+        deleteAllRecentAudio()
         history = []
         corrections = []
         settings = AppSettings()

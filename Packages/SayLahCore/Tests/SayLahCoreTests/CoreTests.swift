@@ -341,3 +341,121 @@ final class RulesAndStoreTests: XCTestCase {
         XCTAssertEqual(s.tunedRate, 0.1, accuracy: 0.0001)
     }
 }
+
+final class NewFeatureTests: XCTestCase {
+    private func date(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso)!
+    }
+
+    func testSelfCorrectionsAndNotesAreInTheInstructions() {
+        var clean = Prompt.Options()
+        clean.level = .clean
+        let t = Prompt.systemInstruction(clean)
+        XCTAssertTrue(t.contains("no wait"), "the speaker can change their mind mid-sentence")
+        XCTAssertTrue(t.contains("meet at 4 pm"))
+
+        var exact = Prompt.Options()
+        exact.level = .verbatim
+        XCTAssertFalse(Prompt.systemInstruction(exact).contains("no wait"), "Exact words leaves the take-backs in")
+
+        var note = Prompt.Options()
+        note.note = true
+        let n = Prompt.systemInstruction(note)
+        XCTAssertTrue(n.contains("saved as a note"))
+        XCTAssertTrue(n.contains("a short title"))
+        XCTAssertTrue(n.contains("To do"))
+        XCTAssertTrue(n.contains("Never add anything that was not said"))
+        XCTAssertFalse(n.contains("typed straight into"))
+    }
+
+    func testSmartOrderStepsDownAndBackUp() {
+        var s = AppSettings()
+        XCTAssertTrue(s.smartModels)
+        XCTAssertEqual(ModelPlan.chosen(s).first, "gemini-3.8-flash", "the most accurate model goes first")
+        XCTAssertEqual(ModelPlan.chosen(s).count, 4)
+
+        // 23 Dec, 7 pm in California: limits reset at midnight there, 8 am UTC.
+        let now = date("2026-12-24T03:00:00Z")
+        XCTAssertEqual(ModelPlan.nextReset(after: now), date("2026-12-24T08:00:00Z"))
+
+        var limits = ModelLimits()
+        XCTAssertTrue(limits.mark(["gemini-3.8-flash"], now: now))
+        XCTAssertFalse(limits.mark(["gemini-3.8-flash"], now: now), "marking it again changes nothing")
+        XCTAssertEqual(ModelPlan.order(s, limits: limits, now: now).first, "gemini-3.6-flash", "the limited model is skipped")
+        XCTAssertEqual(ModelPlan.order(s, limits: limits, now: date("2026-12-24T08:00:01Z")).first, "gemini-3.8-flash", "after the reset it is used again")
+
+        limits.mark(ModelPlan.smartChain, now: now)
+        XCTAssertEqual(ModelPlan.order(s, limits: limits, now: now), ModelPlan.smartChain, "if every model is marked, all are tried anyway")
+
+        s.smartModels = false
+        s.model = "a"
+        s.backupModel = "a"
+        XCTAssertEqual(ModelPlan.order(s, limits: ModelLimits()), ["a"], "switched off, the user's own choice is used")
+    }
+
+    func testGenerateSaysWhichModelsHitTheirDailyLimit() async throws {
+        let daily: [String: Any] = ["error": ["status": "RESOURCE_EXHAUSTED",
+                                              "message": "Quota exceeded for metric: generate_content_free_tier_requests, limit: 20 (GenerateRequestsPerDayPerProjectPerModel-FreeTier)"]]
+        let t = FakeTransport([.init(status: 429, body: daily), .init(status: 200, body: okBody("{\"transcript\":\"a\",\"final\":\"a\"}"))])
+        let r = try await GeminiClient(transport: t).generate(apiKey: "k", models: ["best", "lite"], system: "s", parts: [])
+        XCTAssertEqual(r.model, "lite")
+        XCTAssertEqual(r.dailyLimited, ["best"])
+
+        let t2 = FakeTransport([.init(status: 429, body: daily), .init(status: 429, body: daily)])
+        do {
+            _ = try await GeminiClient(transport: t2).generate(apiKey: "k", models: ["best", "lite"], system: "s", parts: [])
+            XCTFail("both models are over their limit")
+        } catch let e as GeminiError {
+            XCTAssertEqual(e.dailyLimited, ["best", "lite"])
+        }
+    }
+
+    func testWordListsCanBeSharedAndImported() {
+        let mine = [Correction(heard: "Davy", meant: "Devi", note: "a name", always: true), Correction(meant: "Jalan Besar"), Correction(meant: "")]
+        let back = WordList.parse(WordList.export(mine))
+        XCTAssertEqual(back.map { $0.meant }, ["Devi", "Jalan Besar"])
+        XCTAssertEqual(back[0].heard, "Davy")
+        XCTAssertEqual(back[0].note, "a name")
+        XCTAssertTrue(back[0].always)
+
+        let typed = WordList.parse(Data("# family names\nDevi\nDavy => Devi\n\n  宝贝  \n".utf8))
+        XCTAssertEqual(typed.map { $0.meant }, ["Devi", "Devi", "宝贝"])
+        XCTAssertEqual(typed[1].heard, "Davy")
+        XCTAssertTrue(WordList.parse(Data([0xFF, 0xFE, 0x00])).isEmpty, "a file that is not text adds nothing")
+    }
+
+    func testACorrectedDictationBecomesAVoiceSample() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sl-\(UUID().uuidString)", isDirectory: true)
+        let st = FileStore(dir: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let wav = Wav.encode(pcm16: Data(count: 16000 * 2 * 3))
+
+        XCTAssertNil(st.learn(entryID: "e1", exactWords: "Devi will come", missed: 0.3), "nothing to learn from without the sound")
+        st.saveRecentAudio(id: "e1", wav: wav)
+        XCTAssertTrue(st.hasRecentAudio(id: "e1"))
+        let first = try XCTUnwrap(st.learn(entryID: "e1", exactWords: "Devi will come", missed: 0.05))
+        XCTAssertEqual(first.learned, true)
+        XCTAssertEqual(first.durationSec, 3.0, accuracy: 0.01)
+        XCTAssertEqual(first.baselineErr ?? 0, 0.2, accuracy: 0.001, "a corrected recording always counts as one Gemini found hard")
+        XCTAssertEqual(st.samples.count, 1)
+
+        // Correcting the same dictation again replaces the sample instead of adding another.
+        st.learn(entryID: "e1", exactWords: "Devi will come later", missed: 0.5)
+        XCTAssertEqual(st.samples.count, 1)
+        XCTAssertEqual(st.samples.first?.text, "Devi will come later")
+        XCTAssertEqual(st.pickSamples(count: 8).first?.text, "Devi will come later", "it is sent with later dictations")
+
+        // Only the newest recordings are kept.
+        for i in 0..<5 { st.saveRecentAudio(id: "n\(i)", wav: wav, keep: 3) }
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("recent").path)) ?? []
+        XCTAssertEqual(kept.count, 3)
+
+        // A long recording is not used as a sample.
+        st.saveRecentAudio(id: "long", wav: Wav.encode(pcm16: Data(count: 16000 * 2 * 40)))
+        XCTAssertNil(st.learn(entryID: "long", exactWords: "too long", missed: 0.5))
+
+        st.saveRecentAudio(id: "e2", wav: wav)
+        st.deleteHistory(id: "e2")
+        XCTAssertFalse(st.hasRecentAudio(id: "e2"), "deleting a dictation deletes its sound too")
+    }
+}

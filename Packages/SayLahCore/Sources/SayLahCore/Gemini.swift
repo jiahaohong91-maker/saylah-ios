@@ -13,6 +13,8 @@ public struct GeminiError: Error, LocalizedError, Equatable, Sendable {
     public var detail: String
     public var retryAfterSec: Int
     public var daily: Bool
+    /// Models that said their free daily limit is used up, on the way to this error.
+    public var dailyLimited: [String] = []
 
     public init(_ kind: Kind, _ message: String, detail: String = "", retryAfterSec: Int = 0, daily: Bool = false) {
         self.kind = kind
@@ -65,6 +67,8 @@ public struct GeminiResult: Equatable, Sendable {
     public var variant: String
     public var truncated: Bool
     public var fallbackFrom: [String]
+    /// Models tried first that said their free daily limit is used up.
+    public var dailyLimited: [String] = []
 }
 
 /// Gemini client using models.generateContent with inline audio.
@@ -279,15 +283,20 @@ public actor GeminiClient {
         for m in models where !m.isEmpty && !unique.contains(m) { unique.append(m) }
         if unique.isEmpty { throw GeminiError(.model, "Choose a Gemini model in Settings.") }
         var tried: [String] = []
+        var limited: [String] = []
         var last: GeminiError?
         for m in unique {
             do {
                 var r = try await generateOnce(apiKey: apiKey, model: m, system: system, parts: parts, thinking: thinking, timeout: timeout)
                 r.fallbackFrom = tried
+                r.dailyLimited = limited
                 return r
-            } catch let e as GeminiError {
-                last = e
+            } catch let caught as GeminiError {
+                var e = caught
                 tried.append(m)
+                if e.kind == .quota && e.daily { limited.append(m) }
+                e.dailyLimited = limited
+                last = e
                 if !e.retryOnOtherModel { throw e }
             }
         }

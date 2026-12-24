@@ -97,6 +97,8 @@ public struct VoiceSample: Codable, Identifiable, Equatable, Sendable {
     public var use: Bool
     public var baselineErr: Double?
     public var tunedErr: Double?
+    /// Made from a dictation the user corrected, not from a practice sentence.
+    public var learned: Bool?
 
     public init(id: String = UUID().uuidString, text: String, durationSec: Double, createdAt: Date = Date(), use: Bool = true) {
         self.id = id
@@ -132,6 +134,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var keyHaptics = true
     /// The keyboard's mic button records without opening the app, where iOS allows it.
     public var keyboardMic = true
+    /// Use the most accurate model first and step down as each reaches its daily limit.
+    public var smartModels = true
+    /// Keep the sound of recent short dictations, so a correction can become a voice sample.
+    public var learnFromFixes = true
     public var saveToFolder = false
     public var saveOriginal = false
     public var historyDays = 90
@@ -146,7 +152,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case model, backupModel, thinking, tidy, condenseMinWords, chineseScript, profile, defaultStyle, workStandardEnglish
         case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
         case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
-        case autocorrect, keyHaptics, keyboardMic
+        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes
     }
 
     public init(from decoder: Decoder) throws {
@@ -171,6 +177,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         autocorrect = (try? c.decodeIfPresent(Bool.self, forKey: .autocorrect)) ?? d.autocorrect
         keyHaptics = (try? c.decodeIfPresent(Bool.self, forKey: .keyHaptics)) ?? d.keyHaptics
         keyboardMic = (try? c.decodeIfPresent(Bool.self, forKey: .keyboardMic)) ?? d.keyboardMic
+        smartModels = (try? c.decodeIfPresent(Bool.self, forKey: .smartModels)) ?? d.smartModels
+        learnFromFixes = (try? c.decodeIfPresent(Bool.self, forKey: .learnFromFixes)) ?? d.learnFromFixes
         saveToFolder = (try? c.decodeIfPresent(Bool.self, forKey: .saveToFolder)) ?? d.saveToFolder
         saveOriginal = (try? c.decodeIfPresent(Bool.self, forKey: .saveOriginal)) ?? d.saveOriginal
         historyDays = (try? c.decodeIfPresent(Int.self, forKey: .historyDays)) ?? d.historyDays
