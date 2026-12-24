@@ -11,12 +11,6 @@ Gemini API key. There is no server: everything else stays on the phone.
 > Gemini replies, the keyboard running inside other apps, and recording
 > inside the keyboard without opening the app. The TestFlight upload has not
 > run yet, because it needs your Apple account.
->
-> Recording inside the keyboard was added on 24 December 2026. GitHub's
-> Apple-chip Macs had no capacity that day, so that change has so far been
-> built and tested on the slower Intel Mac only, where one long walk-through
-> times out (it did so before the change too, and passes on the Apple-chip
-> Mac). Run `Build and test` on `macos-26` to confirm.
 
 ## What is in here
 
