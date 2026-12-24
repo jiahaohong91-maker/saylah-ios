@@ -135,7 +135,7 @@ if environment["SAYLAH_SHAPES"] == "1" {
         Shape(name: "A spoken list of three", level: .clean,
               said: "ok so for the proposal there are three parts to it number one we need to confirm the pricing with the vendor number two we need to get the timeline from the product team and number three legal has to review the contract before we send it out",
               wants: "a lead-in line, then 1. 2. 3. on their own lines",
-              check: { numbered($0, 3) && !(lines($0).first ?? "").hasPrefix("1") }),
+              check: { numbered($0, 3) && !(lines($0).first ?? "").hasPrefix("1") && ($0.first?.isUppercase ?? false) }),
         Shape(name: "Two separate topics", level: .clean,
               said: "hi team quick update on the delivery the shipment arrived on time yesterday and everything was checked this morning so no issues there on a separate note the office will be closed next monday for the public holiday so if you need anything signed please send it to me by friday",
               wants: "two paragraphs with a blank line between",
@@ -154,11 +154,11 @@ if environment["SAYLAH_SHAPES"] == "1" {
         Shape(name: "A change of mind", level: .clean,
               said: "lets meet on thursday no wait friday at ten in the morning",
               wants: "only Friday",
-              check: { $0.lowercased().contains("friday") && !$0.lowercased().contains("thursday") }),
+              check: { $0.lowercased().contains("friday") && !$0.lowercased().contains("thursday") && ($0.first?.isUppercase ?? false) }),
         Shape(name: "A short plain message", level: .clean,
               said: "can you send me the file later thanks",
-              wants: "one line, not turned into a list or paragraphs",
-              check: { !$0.contains("\n") && !numbered($0, 1) && $0.lowercased().contains("file") })
+              wants: "one line with a capital letter, not turned into a list or paragraphs",
+              check: { !$0.contains("\n") && !numbered($0, 1) && $0.lowercased().contains("file") && ($0.first?.isUppercase ?? false) })
     ]
     let tidyModels = named.isEmpty ? ModelPlan.tidyOrder(defaults, limits: ModelLimits()) : named
     let shapeClient = GeminiClient()

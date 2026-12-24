@@ -159,6 +159,7 @@ public enum Prompt {
                 lines.append("- Do NOT shorten, summarise or reword beyond that. Keep every sentence the speaker meant to say.")
             } else {
                 lines.append("- If, and only if, the speaker rambles (repeats the same point, circles back, thinks aloud) and the transcript is longer than about \(o.condenseMinWords) words, tighten it so each point is made once.")
+                lines.append("- Tightening means rewriting, not just punctuating: say each point once, delete sentences that repeat an earlier point, and drop thinking-aloud phrases (\"I was thinking\", \"I mean\", \"you know\", \"so basically\", \"that's what I think\") and restated conclusions. A rambling message should come out clearly shorter. Example: \"so I think we should start later because Mei can only come at 7:30, she told me she can only come at 7:30, so maybe we start at 7:30 instead of 7\" becomes \"We should start at 7:30 instead of 7, because Mei can only come then.\"")
                 lines.append("- When tightening you must keep every fact, number, amount, date, time, name, decision, commitment, condition and request. Never add anything that was not said. If unsure whether something matters, keep it.")
                 lines.append("- \(condenseStrength(o.style))")
                 lines.append("- A short or already-clear message must not be shortened at all.")
@@ -167,7 +168,7 @@ public enum Prompt {
             if o.style == .work && o.workStandardEnglish {
                 lines.append("- In the English parts, turn Singlish grammar and particles into clear standard English. Do not touch the Mandarin parts and never translate them.")
             }
-            lines.append("- Paragraphs: start a new paragraph (blank line between) when the topic changes or after a long pause that ends a thought. A short message stays one paragraph.")
+            lines.append("- Paragraphs: start a new paragraph (blank line between) when the topic changes or after a long pause that ends a thought. Words such as \"on a separate note\", \"another thing\", \"the other thing is\", \"next\", \"also, about ...\" or \"moving on\" mark a new topic, so the sentence they open starts a new paragraph. A short message on one topic stays one paragraph.")
             lines.append("- Lists: when the speaker enumerates (\"there are 3 reasons\", \"first... second...\", \"number one...\", \"a few things\"), write a one-line lead-in followed by a numbered list (\"1. \", \"2. \") if they counted or order matters, otherwise a bulleted list (\"- \"). One item per line.")
             lines.append("- Spoken formatting commands such as \"new line\", \"new paragraph\", \"comma\", \"full stop\", \"question mark\" are formatting, not words, when clearly meant that way.")
             lines.append("- Plain text only: no markdown bold, headings or code fences.")
@@ -205,7 +206,7 @@ public enum Prompt {
     public static func userParts(heardText: String) -> [Part] {
         [
             .text("No recording is attached this time. A speech recogniser on the speaker's phone has already written down what was said; its text is below. It was not trained on Singapore speech, so expect its typical mistakes: names and Singlish words turned into similar-sounding ordinary words, Mandarin written as English sounds or the other way round, and words split or joined wrongly."),
-            .text("For \"transcript\": give the recogniser's text with only its clear mishearings corrected, using the speaker's word list, the Singlish list and the sense of the sentence. When you are not sure a word is wrong, keep it. Never add words or ideas that are not there. Then write \"final\" from that transcript by the usual rules."),
+            .text("For \"transcript\": give the recogniser's text with only its clear mishearings corrected, using the speaker's word list, the Singlish list and the sense of the sentence. When you are not sure a word is wrong, keep it. Never add words or ideas that are not there. The recogniser's punctuation and capital letters may be missing or wrong: write normal punctuation and capitalisation. Then write \"final\" from that transcript by the usual rules, including the rules for paragraphs, lists and tightening."),
             .text("Recogniser's text: " + jsonString(cleanLine(heardText, max: 6000)))
         ]
     }
