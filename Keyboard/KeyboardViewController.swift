@@ -1010,7 +1010,12 @@ final class KeyboardViewController: UIInputViewController {
         let source = audioSourceOverride ?? WebAudioCapture()
         let made = LocalDictation(source: source)
         made.client = geminiOverride
-        made.makeLiveSocket = liveSocketOverride ?? (geminiOverride == nil && audioSourceOverride == nil ? { WebLiveSocket() } : nil)
+        // Live text connects to Google for real only in the real keyboard, never in a test with stand-ins.
+        var makeSocket = liveSocketOverride
+        if makeSocket == nil, geminiOverride == nil, audioSourceOverride == nil {
+            makeSocket = { WebLiveSocket() }
+        }
+        made.makeLiveSocket = makeSocket
         // Also shows or hides the panel: live text can stop working mid-recording.
         made.onLive = { [weak self] in self?.refreshStatus() }
         made.onEarlyText = { [weak self] text in self?.typeDictation(text, early: true) }

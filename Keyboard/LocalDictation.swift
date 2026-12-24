@@ -267,8 +267,8 @@ final class LocalDictation {
         // With "type at once" on, it goes in right away and the tidied version replaces it when ready.
         let heardTask = Task { @MainActor [weak self] () -> String in
             guard let live = live else { return "" }
-            let heard = TextRules.applyAlways(await live.finish(wait: 1.5), corrections: pack.corrections)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let settled = await live.finish(wait: 1.5)
+            let heard = TextRules.applyAlways(settled, corrections: pack.corrections).trimmingCharacters(in: .whitespacesAndNewlines)
             guard let self = self, self.job == current else { return heard }
             self.liveText = heard
             self.onLive?()
@@ -293,7 +293,8 @@ final class LocalDictation {
             if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if let typedEarly = typedEarly {
                     // Gemini heard nothing but the live text did: keep what is typed.
-                    _ = keep(transcript: typedEarly, finalText: typedEarly, model: LiveText.model, truncated: false)
+                    let words = typedEarly.trimmingCharacters(in: .whitespacesAndNewlines)
+                    _ = keep(transcript: words, finalText: words, model: LiveText.model, truncated: false)
                     settle(job: current)
                 } else {
                     finishWithProblem("No words were heard in that recording.", job: current)
