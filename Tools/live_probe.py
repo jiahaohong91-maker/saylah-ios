@@ -19,6 +19,7 @@ import base64
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -59,7 +60,23 @@ def safe(error, key):
     return (type(error).__name__ + ": " + str(error)).replace(key, "<key>")[:300]
 
 
-async def run(key, pcm, vocabulary, mode="VERBATIM", manual=False, show=False):
+def loudness(piece):
+    """How loud a piece of sound is, 0...1."""
+    count = len(piece) // 2
+    if count == 0:
+        return 0.0
+    total = 0
+    for (sample,) in struct.iter_unpack("<h", piece[:count * 2]):
+        total += sample * sample
+    return (total / count) ** 0.5 / 32768
+
+
+# The keyboard's rule for a long dictation: after this many seconds, the next
+# short pause starts a new stretch; with no pause, a new stretch starts anyway.
+SPLIT_AFTER, SPLIT_PAUSE, SPLIT_AT_MOST, QUIET = 18.0, 0.4, 28.0, 0.012
+
+
+async def run(key, pcm, vocabulary, mode="VERBATIM", manual=False, show=False, split=False):
     """Streams one recording. Returns a dict of what happened."""
     import websockets
     setup = {"setup": {
@@ -99,10 +116,18 @@ async def run(key, pcm, vocabulary, mode="VERBATIM", manual=False, show=False):
         began = time.monotonic()
         if manual:
             await socket.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
+        stretch, quiet, result["splits"] = 0.0, 0.0, []
         for n, start in enumerate(range(0, len(pcm), CHUNK)):
             piece = pcm[start:start + CHUNK]
             await socket.send(json.dumps({"realtimeInput": {"audio": {
                 "data": base64.b64encode(piece).decode("ascii"), "mimeType": "audio/pcm;rate=16000"}}}))
+            stretch += 0.1
+            quiet = quiet + 0.1 if loudness(piece) < QUIET else 0.0
+            if split and manual and ((stretch >= SPLIT_AFTER and quiet >= SPLIT_PAUSE) or stretch >= SPLIT_AT_MOST):
+                await socket.send(json.dumps({"realtimeInput": {"activityEnd": {}}}))
+                await socket.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
+                result["splits"].append((n + 1) * 0.1)
+                stretch, quiet = 0.0, 0.0
             # Keep to speaking speed, without drifting.
             await asyncio.sleep(max(0, began + (n + 1) * 0.1 - time.monotonic()))
         if manual:
@@ -149,6 +174,34 @@ def report(item, seconds, r, key):
     return score, heard
 
 
+async def long_dictation(key, folder, items):
+    """One long dictation: the real recordings back to back with short pauses."""
+    real = [i for i in items if i["file"].startswith("nsc-")]
+    if len(real) < 3:
+        return
+    pause = b"\0" * int(32000 * 0.7)
+    joined = pause.join(pcm16k(os.path.join(folder, i["file"])) for i in real)
+    long_item = {"text": " ".join(i["text"] for i in real)}
+    for split in (True, False):
+        print("\n=== One long dictation, %.0f s, %s ===" % (
+            len(joined) / 32000, "split into stretches at pauses, as the keyboard does" if split else "sent as one stretch"))
+        try:
+            r = await run(key, joined, SINGLISH, manual=True, split=split)
+        except Exception as e:
+            print("   FAILED:", safe(e, key))
+            continue
+        origin = r["ended"] - len(joined) / 32000
+        marks = [(t, "live ", text) for t, text in r["interims"][::8]] + [(t, "FINAL", text) for t, text in r["finals"]]
+        marks += [(origin + at, "SPLIT", "") for at in r.get("splits", [])]
+        for t, kind, text in sorted(marks):
+            print("   %5.1f s  %s %3d chars  %s … %s" % (t - origin, kind, len(text), text[:34], text[-46:]))
+        print("   other messages:", sorted({" ".join(kinds) for _, kinds in r["other"]}))
+        if r["interims"]:
+            last = r["interims"][-1][1]
+            print("   last live text: %d chars, words wrong %d%%" % (len(last), round(100 * word_errors(long_item["text"], last))))
+        report(long_item, len(joined) / 32000, r, key)
+
+
 async def main(folder):
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
@@ -163,6 +216,9 @@ async def main(folder):
     if limit:
         items = items[:limit]
     print("Model:", MODEL, "| recordings:", len(items))
+    if os.environ.get("LIVE_LONG"):
+        await long_dictation(key, folder, items)
+        return 0
     scores, failures = {}, 0
     # The keyboard says exactly when speech starts and ends (the mic key going
     # down and up), so that is how most of the test is run.
@@ -189,28 +245,7 @@ async def main(folder):
     for source, values in scores.items():
         print("%3d%%  %s (%d)" % (round(100 * sum(values) / len(values)), source, len(values)))
 
-    # One long dictation: several recordings back to back with short pauses, twice over.
-    real = [i for i in items if i["file"].startswith(("nsc-part1", "nsc-part2", "nsc-part3"))]
-    if len(real) >= 3:
-        pause = b"\0" * int(32000 * 0.7)
-        joined = pause.join(pcm16k(os.path.join(folder, i["file"])) for i in real)
-        joined = joined + pause + joined
-        said = " ".join(i["text"] for i in real)
-        long_item = {"text": said + " " + said}
-        for manual in (True, False):
-            print("\n=== One long dictation, %.0f s, %s ===" % (
-                len(joined) / 32000, "keyboard says when speech starts and ends" if manual else "Google decides where speech starts and ends"))
-            try:
-                r = await run(key, joined, SINGLISH, manual=manual)
-            except Exception as e:
-                print("   FAILED:", safe(e, key))
-                continue
-            origin = r["ended"] - len(joined) / 32000
-            marks = [(t, "live ", text) for t, text in r["interims"][::6]] + [(t, "FINAL", text) for t, text in r["finals"]]
-            for t, kind, text in sorted(marks):
-                print("   %5.1f s  %s %3d chars  …%s" % (t - origin, kind, len(text), text[-70:]))
-            print("   other messages:", sorted({" ".join(kinds) for _, kinds in r["other"]}))
-            report(long_item, len(joined) / 32000, r, key)
+    await long_dictation(key, folder, items)
 
     print("\n=== Google decides where speech starts and ends, first recordings ===")
     for item in items[:4] + [i for i in items if i["file"] == "nsc-part4-0.wav"]:

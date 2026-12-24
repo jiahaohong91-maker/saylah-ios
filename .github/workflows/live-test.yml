@@ -16,6 +16,11 @@ on:
         description: "Stop after this many recordings (0 for all)."
         required: false
         default: "0"
+      long:
+        description: "Only the long-dictation test."
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: live-${{ github.ref }}
@@ -36,6 +41,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py download "$RUNNER_TEMP/samples"
           python3 Tools/accent_samples.py change-of-mind "$RUNNER_TEMP/samples"
       - name: Make Singlish test sentences in a synthetic voice
+        if: ${{ !inputs.long }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -45,6 +51,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LIVE_ONLY: ${{ inputs.only }}
           LIVE_LIMIT: ${{ inputs.limit }}
+          LIVE_LONG: ${{ inputs.long && '1' || '' }}
           PYTHONUNBUFFERED: "1"
         run: |
           "$RUNNER_TEMP/venv/bin/python" Tools/live_probe.py "$RUNNER_TEMP/samples"
