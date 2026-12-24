@@ -46,6 +46,16 @@ See https://ai.google.dev/gemini-api/terms.
 Nothing is sent anywhere else. SayLah contains no advertising, no analytics
 and no tracking.
 
+## Live text
+
+While "Live text while I speak" is on (the default), a recording made on the
+keyboard is also sent to Gemini as you speak, not only when you stop, so
+that your words can be shown on the keyboard while you talk. It goes to the
+same Google service, with the same key and under the same terms. If you tap
+Cancel, sending stops at once and nothing is typed or kept, but the sound
+sent up to that moment has already reached Google. Switch the setting off
+and nothing is sent until you stop.
+
 ## The keyboard and "Allow Full Access"
 
 The SayLah keyboard needs Full Access for dictation only: to record after

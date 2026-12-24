@@ -41,7 +41,16 @@ iPhone, and note what happened for any that fail.
 - [ ] Without Full Access, typing still works and the mic explains what to turn on
 - [ ] With Full Access, the mic starts listening right in the keyboard, without leaving WhatsApp
 - [ ] The first time, if it says SayLah may not use the microphone, opening SayLah once and allowing it fixes that
-- [ ] Tapping the red button types the text, and "Undo" appears
+- [ ] While it listens, the keys give way to your words, about a second behind your voice
+- [ ] Mixed English and Mandarin shows in both scripts in the live text
+- [ ] Tapping the red button types the live text at once, and "Undo" appears
+- [ ] A second or two later the tidied version takes its place (status goes from "Typed. Tidying…" to "Typed")
+- [ ] In WhatsApp, if you tap Send before the tidied version arrives, nothing else changes
+- [ ] If you type a letter before the tidied version arrives, your text is left alone
+- [ ] Holding the mic key while speaking and letting go types the text; the first word is not cut off
+- [ ] A quick tap on the mic still starts, and a second tap stops
+- [ ] With mobile data and Wi-Fi off, dictation says it cannot reach Gemini and the keyboard keeps working
+- [ ] A dictation of over a minute shows live text all the way through
 - [ ] Dismissing the keyboard while it listens turns the orange microphone dot off within a few seconds
 - [ ] The dictation shows in the app's History the next time you open SayLah
 - [ ] A 90-second dictation still comes back (the keyboard has little memory)

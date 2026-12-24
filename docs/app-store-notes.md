@@ -23,7 +23,11 @@ This is practical guidance, not legal advice.
 > microphone button, the keyboard shows "Listening" with a red stop button
 > while it runs, iOS shows its microphone indicator, and recording stops by
 > itself if the keyboard is dismissed. The setting "Record inside the
-> keyboard" turns this off; the app then does the recording.
+> keyboard" turns this off; the app then does the recording. While it
+> records, the keyboard also streams the sound to Gemini so the words can be
+> shown as the user speaks ("Live text while I speak", which can be switched
+> off); a tap or a hold of the microphone button starts it, never anything
+> else.
 >
 > Background audio: used only while the user is dictating, or for the short
 > "keep the microphone ready" time the user chooses in Settings, so that a
@@ -44,6 +48,7 @@ Create a separate Gemini key for the reviewer and delete it after approval.
 | Sharing data with third-party AI | Guideline 5.1.2 | Consent screen names Google Gemini before first use |
 | Keyboard opening its own app | Not an official keyboard feature | Used by other dictation keyboards; if refused, dictation still works by opening the app yourself |
 | Keyboard recording by itself | Apple's guide says keyboards have no microphone access; this uses a web view, as other App Store dictation keyboards have done since November 2026 | A switch turns it off, and the app-records flow still works. If Review objects, ship with the switch off by default (`keyboardMic` in `Models.swift`) |
+| Sound sent while the user is still speaking | Guideline 5.1.2: the user should know when data leaves the phone | The consent screen and privacy policy say recordings go to Google Gemini; the policy has a "Live text" section; a switch turns it off |
 | Background audio | Must be user-visible and justified | Only during dictation or the chosen keep-ready time |
 | "Requires an API key" | Reviewers need a way to test | Provide a key in the review notes |
 

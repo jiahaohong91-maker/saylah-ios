@@ -29,11 +29,25 @@ Gemini API key. There is no server: everything else stays on the phone.
 
 ## How dictation works on iPhone
 
-1. You tap the mic on the SayLah keyboard. It starts listening right there;
-   you stay in the app you are typing in.
-2. You tap the red button. The keyboard sends the recording to Gemini and
-   types the reply. It is also copied, so you can paste if needed.
-3. The dictation is added to the app's History the next time you open SayLah.
+1. You tap the mic on the SayLah keyboard, or hold it while you speak. It
+   starts listening right there; you stay in the app you are typing in.
+2. While you speak, your words show on the keyboard in place of the keys
+   (live text).
+3. You tap the red button, or let go. The live text is typed at once. The
+   keyboard also sends the recording to Gemini for the tidied version, which
+   replaces the live text a second or two later, as long as you have not
+   touched the text in between. It is also copied, so you can paste if needed.
+4. The dictation is added to the app's History the next time you open SayLah.
+
+Live text comes from Google's streaming speech model, Gemini 3.5 Transcribe
+Live, on the same key and free of charge on the free tier (December 2026).
+The sound is sent as it is recorded; nothing is typed until you stop. If the
+connection fails, the dictation carries on without it. If Gemini cannot
+write the recording up afterwards (no free allowance left, no signal), the
+live text is kept instead of an error. "Live text while I speak", "Type it at
+once, tidy after" and "Hold the mic to talk" can each be switched off in
+Settings. Live text works only when the keyboard does the recording, not on
+the fall-back path through the app.
 
 Apple does not officially let a keyboard use the microphone. SayLah records
 through a hidden web view inside the keyboard, the method other dictation
@@ -61,9 +75,10 @@ over on a private repository. Run it before every TestFlight upload.
 
 | Test | What it proves |
 |---|---|
-| Engine unit tests (24) | Request building, reply parsing, model fallback and smart model order, scoring, storage, word lists, learning from corrections, the instructions for notes and for changing your mind |
+| Engine unit tests (31) | Request building, reply parsing, model fallback and smart model order, scoring, storage, word lists, learning from corrections, the live text messages, the instructions for notes and for changing your mind |
 | Keyboard tests (12) | English typing, capitals, auto-correction and suggestions, your own words, numbers and symbols, Chinese pinyin including whole sentences, key sizes on four screen widths, dictation status and Undo |
 | Recording inside the keyboard (5) | One tap listens in the keyboard with a timer and sound meter, a second tap sends it and types the text, Undo, Last, the dictation reaches History and a correction becomes a voice sample; Cancel; the microphone stops when the keyboard is dismissed; the fall-back when recording is refused; nothing is set up when the setting is off |
+| Live text and hold to talk (7) | Words show on the keyboard while listening; the settled text is typed the moment speech ends and the tidied version then replaces it; it is not replaced if you have typed since; with "type at once" off the keyboard waits; the live text is kept when Gemini fails; a failed live connection does not stop the dictation; holding the mic key records until it is let go, and a quick tap still toggles. All with stand-ins for the microphone, Google's streaming model and Gemini |
 | App features (2) | A voice note is written up and saved as a file; My words can be shared and imported |
 | Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
 | Simulator walk-throughs (4) | First-run setup, every tab, dictating, fixing a word, practice recordings, the accuracy check, opening by the keyboard's link |
@@ -131,7 +146,10 @@ and a backup model yourself.
 | Feature | How it works |
 |---|---|
 | Change your mind mid-sentence | "Thursday, no wait, Friday" is typed as "Friday" (not in the Exact words level) |
-| Cancel | While listening, Cancel on the keyboard throws the recording away; nothing is sent |
+| Live text | While the keyboard listens, your words appear in place of the keys, about a second behind your voice |
+| Typed at once | The moment you stop, the live text goes in; the tidied version replaces it a second or two later if the text is untouched |
+| Hold to talk | Hold the mic key while you speak and let go to finish. A quick tap still starts and stops |
+| Cancel | While listening, Cancel on the keyboard throws the recording away; nothing more is sent |
 | Timer and sound meter | The keyboard shows "Listening 0:07" and five bars that move with your voice |
 | Last | Types the most recent dictation again; touch and hold for your exact words |
 | Learn from my corrections | SayLah keeps the sound of your last 20 dictations of 30 seconds or less. Fix a word in History, or rewrite "what you really said", and that recording becomes a voice sample with the corrected words |
