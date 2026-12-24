@@ -86,7 +86,7 @@ async def run(key, pcm, vocabulary, mode="VERBATIM", manual=False, show=False, s
     }}
     if manual:
         setup["setup"]["realtimeInputConfig"] = {"automaticActivityDetection": {"disabled": True}}
-    result = {"interims": [], "finals": [], "other": [], "first": None, "closed": None, "ended": None}
+    result = {"interims": [], "finals": [], "other": [], "first": None, "closed": None, "ended": None, "done": 0}
     async with websockets.connect(HOST + "?key=" + key, max_size=None, open_timeout=20) as socket:
         await socket.send(json.dumps(setup))
         began = None
@@ -108,6 +108,8 @@ async def run(key, pcm, vocabulary, mode="VERBATIM", manual=False, show=False, s
                     if result["first"] is None and began:
                         result["first"] = now - began
                     result["finals"].append((now, final))
+                if content.get("generationComplete"):
+                    result["done"] += 1
                 if not interim and not final:
                     result["other"].append((now, sorted(message.keys()) + sorted(content.keys())))
 
@@ -117,19 +119,36 @@ async def run(key, pcm, vocabulary, mode="VERBATIM", manual=False, show=False, s
         if manual:
             await socket.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
         stretch, quiet, result["splits"] = 0.0, 0.0, []
+        held, answered = None, 0  # sound held back between two stretches; answers seen when the hold began
         for n, start in enumerate(range(0, len(pcm), CHUNK)):
             piece = pcm[start:start + CHUNK]
-            await socket.send(json.dumps({"realtimeInput": {"audio": {
-                "data": base64.b64encode(piece).decode("ascii"), "mimeType": "audio/pcm;rate=16000"}}}))
+            message = json.dumps({"realtimeInput": {"audio": {
+                "data": base64.b64encode(piece).decode("ascii"), "mimeType": "audio/pcm;rate=16000"}}})
+            if held is not None:
+                held.append(message)
+                # Google has answered for the stretch that ended (or 2 s have passed): start the next one.
+                if len(result["finals"]) + result["done"] > answered or len(held) >= 20:
+                    await socket.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
+                    for waiting in held:
+                        await socket.send(waiting)
+                    held = None
+            else:
+                await socket.send(message)
             stretch += 0.1
             quiet = quiet + 0.1 if loudness(piece) < QUIET else 0.0
-            if split and manual and ((stretch >= SPLIT_AFTER and quiet >= SPLIT_PAUSE) or stretch >= SPLIT_AT_MOST):
+            if split and manual and held is None and ((stretch >= SPLIT_AFTER and quiet >= SPLIT_PAUSE) or stretch >= SPLIT_AT_MOST):
+                # A new stretch may only start once Google has answered for this one;
+                # a start sent straight after an end is ignored, and that stretch is lost.
                 await socket.send(json.dumps({"realtimeInput": {"activityEnd": {}}}))
-                await socket.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
+                held, answered = [], len(result["finals"]) + result["done"]
                 result["splits"].append((n + 1) * 0.1)
                 stretch, quiet = 0.0, 0.0
             # Keep to speaking speed, without drifting.
             await asyncio.sleep(max(0, began + (n + 1) * 0.1 - time.monotonic()))
+        if held is not None:
+            await socket.send(json.dumps({"realtimeInput": {"activityStart": {}}}))
+            for waiting in held:
+                await socket.send(waiting)
         if manual:
             await socket.send(json.dumps({"realtimeInput": {"activityEnd": {}}}))
         else:
