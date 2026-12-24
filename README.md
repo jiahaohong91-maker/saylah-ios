@@ -110,6 +110,36 @@ The synthetic voice is only a stand-in for trying the Singlish word list. The
 real test of your own accent is the Accuracy check in the app, on your
 iPhone, with your own practice recordings.
 
+## Would Whisper on the phone be good enough?
+
+`whisper-test.yml` (started by hand) runs the same recordings through Whisper,
+the open speech model that can run on an iPhone, and compares it with Gemini.
+Result of 24 December 2026, on 17 recordings with a usable reference (9 of
+Singaporean English, 8 of real speakers mixing Mandarin and English, who were
+not Singaporean):
+
+| Listener | Words or characters wrong |
+|---|---|
+| Whisper small | 19% |
+| Whisper large-v3-turbo | 14% |
+| Gemini hearing the sound (mostly 3.6 Flash that day) | 16% |
+| Whisper large-v3-turbo, then Gemini given only its text | 13% |
+
+On so few recordings, a gap of a few points means nothing: the large Whisper
+model was level with Gemini, and the small one was behind. Three things to
+know before building on it:
+
+- Left to pick the language itself, Whisper took Singaporean English for
+  Malay and wrote Malay (the small model in 11 of 22 recordings, the large in
+  3). Made to choose between English and Chinese only, it did not.
+- Whisper writes one language per recording. When it chose English, short
+  Mandarin phrases were sometimes dropped or turned into English.
+- Giving it the Singlish word list as a hint made it worse, not better. Names
+  and your own words would have to be fixed in a text step afterwards.
+
+This was run on a Linux machine with the full-size models, so it says what
+Whisper hears, not how it runs on a phone. Nothing in the app uses Whisper yet.
+
 ## Singlish words
 
 `Packages/SayLahCore/Sources/SayLahCore/Singlish.swift` lists about 55
