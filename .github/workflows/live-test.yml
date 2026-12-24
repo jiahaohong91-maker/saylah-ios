@@ -1,0 +1,50 @@
+name: Live text test
+
+# Plays the Singapore accent recordings into Gemini's streaming speech model
+# (the one behind "live text while you speak") at speaking speed, and reports
+# what it heard, how soon the first words appeared and how soon it finished.
+#
+# Needs the repository secret GEMINI_API_KEY, like the accent test.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only recordings whose file name starts with this (empty for all)."
+        required: false
+        default: ""
+      limit:
+        description: "Stop after this many recordings (0 for all)."
+        required: false
+        default: "0"
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Live text test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the recordings
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg > /dev/null
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow websockets
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py download "$RUNNER_TEMP/samples"
+          python3 Tools/accent_samples.py change-of-mind "$RUNNER_TEMP/samples"
+      - name: Make Singlish test sentences in a synthetic voice
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py synth "$RUNNER_TEMP/samples" || true
+      - name: What the streaming model heard
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LIVE_ONLY: ${{ inputs.only }}
+          LIVE_LIMIT: ${{ inputs.limit }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" Tools/live_probe.py "$RUNNER_TEMP/samples"
