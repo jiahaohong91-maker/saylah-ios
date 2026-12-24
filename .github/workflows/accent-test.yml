@@ -6,6 +6,7 @@ name: Singapore accent test
 # It needs a Gemini API key saved as the repository secret GEMINI_API_KEY
 # (Settings > Secrets and variables > Actions). Without the key it only
 # downloads the recordings and builds the tool, to prove those parts work.
+# Started by hand only: every run spends some of the key's free daily allowance.
 on:
   workflow_dispatch:
     inputs:
@@ -19,12 +20,6 @@ on:
         default: "all"
         type: choice
         options: ["all", "change-of-mind"]
-  push:
-    branches-ignore: [ci-screenshots]
-    paths:
-      - ".github/workflows/accent-test.yml"
-      - "Tools/accent_samples.py"
-      - "Packages/SayLahCore/Sources/AccentCheck/**"
 
 concurrency:
   group: accent-${{ github.ref }}
