@@ -98,6 +98,7 @@ final class AppModel: ObservableObject {
         // The user's own words first, then the built-in Singlish spellings.
         c.words = Array(corrections.map { $0.meant }.filter { !$0.isEmpty }.prefix(300)) + Singlish.terms.map { $0.spelling }
         c.localMic = settings.keyboardMic
+        c.holdToTalk = settings.holdToTalk
         Bridge.writeConfig(c)
         syncKit()
         Signal.post(Bridge.signal(Bridge.changedSignal))

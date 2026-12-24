@@ -111,6 +111,8 @@ enum Bridge {
         var words: [String] = []
         /// The mic button may record inside the keyboard instead of opening the app.
         var localMic: Bool = false
+        /// Holding the mic key records until it is let go (only when recording inside the keyboard).
+        var holdToTalk: Bool = true
 
         init() {}
 
@@ -127,6 +129,7 @@ enum Bridge {
             keyHaptics = (try? c.decodeIfPresent(Bool.self, forKey: .keyHaptics)) ?? true
             words = (try? c.decodeIfPresent([String].self, forKey: .words)) ?? []
             localMic = (try? c.decodeIfPresent(Bool.self, forKey: .localMic)) ?? false
+            holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? true
         }
     }
 

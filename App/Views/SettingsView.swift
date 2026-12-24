@@ -161,13 +161,23 @@ struct SettingsView: View {
                     Toggle("Vibrate on each key", isOn: model.binding(\.keyHaptics))
                     Toggle("Record inside the keyboard", isOn: model.binding(\.keyboardMic))
                         .accessibilityIdentifier("settings-keyboard-mic")
+                    if model.settings.keyboardMic {
+                        Toggle("Live text while I speak", isOn: model.binding(\.liveText))
+                            .accessibilityIdentifier("settings-live-text")
+                        if model.settings.liveText {
+                            Toggle("Type it at once, tidy after", isOn: model.binding(\.typeLiveFirst))
+                                .accessibilityIdentifier("settings-type-live-first")
+                        }
+                        Toggle("Hold the mic to talk", isOn: model.binding(\.holdToTalk))
+                            .accessibilityIdentifier("settings-hold-to-talk")
+                    }
                     LabeledContent("SayLah keyboard", value: model.keyboardAdded ? "On" : "Not turned on")
                     Button("How to turn it on") { showKeyboardHelp = true }
                     Button("Open Settings") { model.openSystemSettings() }
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.")
+                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.\n\nLive text sends the sound to Google while you are still speaking, so the words show on the keyboard as you talk. \"Type it at once\" puts those words in the moment you stop, then swaps in the tidied version a second or two later if you have not touched the text. Hold the mic to talk: keep the mic key pressed while you speak and let go to finish; a quick tap still starts and stops.")
                 }
 
                 Section {

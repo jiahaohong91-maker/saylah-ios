@@ -459,3 +459,133 @@ final class NewFeatureTests: XCTestCase {
         XCTAssertFalse(st.hasRecentAudio(id: "e2"), "deleting a dictation deletes its sound too")
     }
 }
+
+/// Live text while speaking: the messages to and from Gemini's streaming speech model.
+final class LiveTextTests: XCTestCase {
+    private func object(_ text: String) -> [String: Any] {
+        ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]) ?? [:]
+    }
+
+    func testTheFirstMessageNamesTheModelAndTheWordsToExpect() {
+        let words = LiveText.vocabulary(corrections: [Correction(heard: "Davy", meant: "Devi"), Correction(meant: "devi"), Correction(meant: " ")])
+        XCTAssertEqual(words.first, "Devi", "the person's own words come first")
+        XCTAssertEqual(words.filter { $0.lowercased() == "devi" }.count, 1, "no word is listed twice")
+        XCTAssertTrue(words.contains("Kor Kor") && words.contains("Pai Seh"), "the Singlish list follows")
+        XCTAssertLessThanOrEqual(words.count, 100, "Google advises about a hundred words at most")
+
+        let setup = object(LiveText.setup(vocabulary: words))["setup"] as? [String: Any]
+        XCTAssertEqual(setup?["model"] as? String, "models/gemini-3.5-transcribe-live")
+        XCTAssertEqual((setup?["generationConfig"] as? [String: Any])?["responseModalities"] as? [String], ["TEXT"])
+        let hearing = setup?["inputAudioTranscription"] as? [String: Any]
+        XCTAssertEqual(hearing?["customVocabulary"] as? [String], words)
+        XCTAssertEqual(hearing?["languageCodes"] as? [String], [], "no fixed language: English and Chinese may be mixed")
+        XCTAssertEqual(hearing?["mode"] as? String, "VERBATIM")
+        let detection = (setup?["realtimeInputConfig"] as? [String: Any])?["automaticActivityDetection"] as? [String: Any]
+        XCTAssertEqual(detection?["disabled"] as? Bool, true, "the keyboard says when speech starts and ends; left to itself Google missed whole recordings")
+    }
+
+    func testSoundAndTheStartAndEndOfSpeech() {
+        let pcm = Data([1, 2, 3, 4])
+        let sound = (object(LiveText.sound(pcm))["realtimeInput"] as? [String: Any])?["audio"] as? [String: Any]
+        XCTAssertEqual(sound?["data"] as? String, pcm.base64EncodedString())
+        XCTAssertEqual(sound?["mimeType"] as? String, "audio/pcm;rate=16000")
+        XCTAssertNotNil((object(LiveText.speechStarts)["realtimeInput"] as? [String: Any])?["activityStart"])
+        XCTAssertNotNil((object(LiveText.speechEnds)["realtimeInput"] as? [String: Any])?["activityEnd"])
+    }
+
+    func testTheAddressUsesTheKeyAndAnyCustomServer() {
+        let google = LiveText.address(base: "", key: "abc 123")
+        XCTAssertEqual(google?.scheme, "wss")
+        XCTAssertEqual(google?.host, "generativelanguage.googleapis.com")
+        XCTAssertEqual(google?.path, "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+        XCTAssertEqual(google?.query, "key=abc%20123")
+        let custom = LiveText.address(base: "https://example.test:8443/v1beta", key: "k")
+        XCTAssertEqual(custom?.host, "example.test")
+        XCTAssertEqual(custom?.port, 8443)
+        XCTAssertNil(LiveText.address(base: "http://plain.test", key: "k"), "never over an unprotected connection")
+    }
+
+    func testReadingWhatGoogleSends() {
+        func read(_ json: String) -> [LiveText.Event] { LiveText.read(Data(json.utf8)) }
+        XCTAssertEqual(read(#"{"setupComplete": {}}"#), [.ready])
+        XCTAssertEqual(read(#"{"serverContent": {"interimInputTranscription": {"text": "Furthermore, I"}}}"#), [.guess("Furthermore, I")])
+        XCTAssertEqual(read(#"{"serverContent": {"inputTranscription": {"text": "Furthermore, I have to."}}, "usageMetadata": {"totalTokenCount": 150}}"#),
+                       [.settled("Furthermore, I have to.")])
+        XCTAssertEqual(read(#"{"serverContent": {"generationComplete": true}}"#), [.done])
+        XCTAssertEqual(read(#"{"serverContent": {}, "voiceActivity": {"type": "ACTIVITY_START", "audioOffset": "0s"}}"#), [])
+        XCTAssertEqual(read(#"{"error": {"message": "Quota exceeded"}}"#), [.problem("Quota exceeded")])
+        XCTAssertEqual(read("not json"), [])
+    }
+
+    func testThePageGrowsAsWordsArrive() {
+        var page = LiveText.Page()
+        XCTAssertTrue(page.isEmpty)
+        page.apply(.guess("Lunch"))
+        page.apply(.guess("Lunch at one"))
+        XCTAssertEqual(page.text, "Lunch at one", "a new guess replaces the last one")
+        XCTAssertEqual(page.settled, "", "a guess is shown but is not settled")
+        page.apply(.settled("Lunch at one lah."))
+        XCTAssertEqual(page.text, "Lunch at one lah.")
+        page.apply(.guess("See you"))
+        XCTAssertEqual(page.text, "Lunch at one lah. See you")
+        XCTAssertEqual(page.settled, "Lunch at one lah.")
+        page.apply(.settled("See you there."))
+        XCTAssertEqual(page.settled, "Lunch at one lah. See you there.", "the next stretch is added after the first")
+        page.apply(.settled("我们下午"))
+        page.apply(.settled("再谈"))
+        XCTAssertTrue(page.settled.hasSuffix("there. 我们下午再谈"), "no space is put between Chinese characters: \(page.settled)")
+
+        // Seen in testing: in a silent moment Google guessed the word list itself.
+        var quiet = LiveText.Page()
+        quiet.apply(.guess("'Kor Kor', 'Jie Jie', 'Mei Mei', 'Alamak'"))
+        XCTAssertEqual(quiet.text, "", "that is never shown")
+        quiet.apply(.guess("hmm"))
+        quiet.dropGuess()
+        XCTAssertEqual(quiet.text, "")
+    }
+
+    func testALongDictationIsSentAsSeveralStretches() {
+        func piece(loud: Bool) -> Data {
+            var data = Data(capacity: LiveText.pieceBytes)
+            for i in 0..<(LiveText.pieceBytes / 2) {
+                var sample = (loud ? Int16(i % 2 == 0 ? 6000 : -6000) : Int16(0)).littleEndian
+                withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
+            }
+            return data
+        }
+        XCTAssertGreaterThan(LiveText.loudness(piece(loud: true)), 0.1)
+        XCTAssertEqual(LiveText.loudness(piece(loud: false)), 0)
+        XCTAssertEqual(LiveText.loudness(Data()), 0)
+
+        // Speaking without a break: a new stretch starts anyway at the upper limit.
+        var steady = LiveText.Stretch()
+        var splitAt = 0
+        for n in 1...700 where splitAt == 0 {
+            if steady.splitsAfter(piece(loud: true)) { splitAt = n }
+        }
+        XCTAssertEqual(splitAt, Int(LiveText.Stretch.atMost * 10))
+
+        // With pauses: no split in the first part however long the pause, then at the first short pause.
+        var paused = LiveText.Stretch()
+        for _ in 0..<100 { XCTAssertFalse(paused.splitsAfter(piece(loud: false))) }
+        for _ in 0..<360 { XCTAssertFalse(paused.splitsAfter(piece(loud: true))) }
+        var quietPieces = 0
+        while !paused.splitsAfter(piece(loud: false)) { quietPieces += 1 }
+        XCTAssertEqual(quietPieces + 1, Int((LiveText.Stretch.pause * 10).rounded(.up)), "a short pause is enough once the stretch is long")
+        XCTAssertEqual(paused.seconds, 0, "the next stretch starts from nothing")
+    }
+
+    func testTheNewSwitchesAreOnByDefaultAndSurviveOlderSettings() throws {
+        let fresh = AppSettings()
+        XCTAssertTrue(fresh.liveText && fresh.typeLiveFirst && fresh.holdToTalk)
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"model": "gemini-3.5-flash-lite"}"#.utf8))
+        XCTAssertTrue(old.liveText && old.typeLiveFirst && old.holdToTalk, "settings saved before these existed get the defaults")
+        var off = AppSettings()
+        off.liveText = false
+        off.holdToTalk = false
+        let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
+        XCTAssertFalse(back.liveText)
+        XCTAssertFalse(back.holdToTalk)
+        XCTAssertTrue(back.typeLiveFirst)
+    }
+}

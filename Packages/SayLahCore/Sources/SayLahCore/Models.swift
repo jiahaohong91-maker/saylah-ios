@@ -138,6 +138,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var smartModels = true
     /// Keep the sound of recent short dictations, so a correction can become a voice sample.
     public var learnFromFixes = true
+    /// Show the words on the keyboard while speaking (Gemini's streaming speech model).
+    public var liveText = true
+    /// Type the live text the moment speech ends, then swap in the tidied version.
+    public var typeLiveFirst = true
+    /// Holding the keyboard's mic key records until it is let go.
+    public var holdToTalk = true
     public var saveToFolder = false
     public var saveOriginal = false
     public var historyDays = 90
@@ -152,7 +158,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case model, backupModel, thinking, tidy, condenseMinWords, chineseScript, profile, defaultStyle, workStandardEnglish
         case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
         case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
-        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes
+        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes, liveText, typeLiveFirst, holdToTalk
     }
 
     public init(from decoder: Decoder) throws {
@@ -179,6 +185,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         keyboardMic = (try? c.decodeIfPresent(Bool.self, forKey: .keyboardMic)) ?? d.keyboardMic
         smartModels = (try? c.decodeIfPresent(Bool.self, forKey: .smartModels)) ?? d.smartModels
         learnFromFixes = (try? c.decodeIfPresent(Bool.self, forKey: .learnFromFixes)) ?? d.learnFromFixes
+        liveText = (try? c.decodeIfPresent(Bool.self, forKey: .liveText)) ?? d.liveText
+        typeLiveFirst = (try? c.decodeIfPresent(Bool.self, forKey: .typeLiveFirst)) ?? d.typeLiveFirst
+        holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? d.holdToTalk
         saveToFolder = (try? c.decodeIfPresent(Bool.self, forKey: .saveToFolder)) ?? d.saveToFolder
         saveOriginal = (try? c.decodeIfPresent(Bool.self, forKey: .saveOriginal)) ?? d.saveOriginal
         historyDays = (try? c.decodeIfPresent(Int.self, forKey: .historyDays)) ?? d.historyDays

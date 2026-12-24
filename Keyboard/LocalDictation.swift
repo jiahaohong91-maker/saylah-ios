@@ -25,6 +25,31 @@ final class LocalDictation {
     /// The automated tests replace this with a canned reply.
     var client: GeminiClient?
 
+    // Live text while speaking (see LiveCaption.swift).
+    /// Makes the connection for live text; nil switches live text off. The tests supply a stand-in.
+    var makeLiveSocket: (() -> LiveSocket)?
+    /// The words heard so far in this dictation.
+    private(set) var liveText = ""
+    /// Live text is running (or was, for the dictation now being written up).
+    private(set) var liveActive = false
+    /// Called whenever the live text changes.
+    var onLive: (() -> Void)?
+    /// The live text, typed the moment speech ends while the tidied version is still being written.
+    var onEarlyText: ((String) -> Void)?
+    /// The tidied version of text that `onEarlyText` already typed.
+    var onBetterText: ((_ early: String, _ better: String) -> Void)?
+    /// Something worth telling the user that is not a failure.
+    var onNote: ((String) -> Void)?
+    /// The tidied version of text already typed is still being written.
+    private(set) var tidying = false {
+        didSet { if tidying != oldValue { onChange?() } }
+    }
+    private var caption: LiveCaption?
+    /// The dictation whose live text was typed early, and that text.
+    private var early: (job: Int, text: String)?
+    /// The dictation whose tidied text arrived before its live text did.
+    private var finishedJob = 0
+
     /// When listening began, for the timer on the keyboard.
     private(set) var startedAt = Date()
     /// How loud the microphone is right now, 0...1, for the meter on the keyboard.
@@ -59,6 +84,8 @@ final class LocalDictation {
         self.style = style
         pcm = Data()
         job += 1
+        tidying = false
+        startLiveText()
         phase = .starting
         if source.isReady { source.start() }
         // If the recorder never starts, give up and let the app record instead.
@@ -88,7 +115,9 @@ final class LocalDictation {
             let current = job
             let audio = pcm
             pcm = Data()
-            Task { await self.transcribe(audio, job: current) }
+            let live = caption
+            caption = nil
+            Task { await self.transcribe(audio, live: live, job: current) }
         case .idle, .writing:
             break
         }
@@ -100,14 +129,48 @@ final class LocalDictation {
         job += 1
         startTimer?.invalidate()
         pcm = Data()
+        endLiveText()
         phase = .idle
         source.stop()
+    }
+
+    // MARK: live text
+
+    private func startLiveText() {
+        endLiveText()
+        guard let make = makeLiveSocket, let pack = Kit.read(), !pack.key.isEmpty, pack.settings.liveText,
+              let url = LiveText.address(base: pack.settings.apiBase, key: pack.key) else { return }
+        let made = LiveCaption(socket: make())
+        made.onText = { [weak self, weak made] text in
+            guard let self = self, let made = made, self.caption === made else { return }
+            self.liveText = text
+            self.onLive?()
+        }
+        made.onFailed = { [weak self, weak made] in
+            guard let self = self, let made = made, self.caption === made else { return }
+            // Carry on without it: the recording itself is unaffected.
+            self.caption = nil
+            self.liveActive = false
+            self.liveText = ""
+            self.onLive?()
+        }
+        caption = made
+        liveActive = true
+        made.start(url: url, vocabulary: LiveText.vocabulary(corrections: pack.corrections))
+    }
+
+    private func endLiveText() {
+        caption?.cancel()
+        caption = nil
+        liveActive = false
+        liveText = ""
     }
 
     private func giveUp(_ message: String, micUnavailable: Bool) {
         job += 1
         startTimer?.invalidate()
         pcm = Data()
+        endLiveText()
         phase = .idle
         source.stop()
         onProblem?(message, micUnavailable)
@@ -131,6 +194,7 @@ final class LocalDictation {
         if phase == .starting { sourceStarted() }
         guard phase == .listening else { return }
         pcm.append(data)
+        caption?.feed(data)
         // Speech is quiet as a raw number, so stretch it to fill the meter.
         let shown = min(1, max(0, rms).squareRoot() * 1.8)
         level = max(shown, level * 0.6)
@@ -158,8 +222,9 @@ final class LocalDictation {
 
     // MARK: writing it up
 
-    private func transcribe(_ audio: Data, job current: Int) async {
+    private func transcribe(_ audio: Data, live: LiveCaption?, job current: Int) async {
         guard let pack = Kit.read(), !pack.key.isEmpty else {
+            live?.cancel()
             finishWithProblem("Open the SayLah app once so the keyboard can use your Gemini key.", job: current)
             return
         }
@@ -181,35 +246,105 @@ final class LocalDictation {
         let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase)
         // Smart model order: best model first, skipping any that are over today's free limit.
         let order = ModelPlan.order(s, limits: Kit.limits())
+
+        func spaced(_ text: String) -> String {
+            (s.trailingSpace && !text.hasSuffix("\n") && !text.hasSuffix(" ")) ? text + " " : text
+        }
+        /// Kept even if the keyboard has gone away, so the words are never lost:
+        /// the app adds it to History, and it is copied if that setting is on.
+        /// The sound of a short dictation goes along too, so correcting it in the app can teach SayLah.
+        func keep(transcript: String, finalText: String, model: String, truncated: Bool) -> String {
+            Kit.post(HistoryEntry(style: o.style, level: s.tidy, transcript: transcript, finalText: finalText, durationSec: length,
+                                  model: model, samplesUsed: samples.count, truncated: truncated, source: "keyboard"),
+                     wav: s.learnFromFixes && length <= 30 ? wav : nil)
+            if s.copyToClipboard { UIPasteboard.general.string = finalText }
+            let out = spaced(finalText)
+            Bridge.writeLast(text: out, exact: transcript)
+            return out
+        }
+
+        // The live text is settled a fraction of a second after speech ends.
+        // With "type at once" on, it goes in right away and the tidied version replaces it when ready.
+        let heardTask = Task { @MainActor [weak self] () -> String in
+            guard let live = live else { return "" }
+            let heard = TextRules.applyAlways(await live.finish(wait: 1.5), corrections: pack.corrections)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let self = self, self.job == current else { return heard }
+            self.liveText = heard
+            self.onLive?()
+            if s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing {
+                let out = spaced(heard)
+                self.early = (current, out)
+                self.tidying = true
+                self.liveActive = false
+                self.phase = .idle
+                self.onEarlyText?(out)
+            }
+            return heard
+        }
+
         do {
             let r = try await gemini.generate(apiKey: pack.key, models: order, system: system, parts: parts, thinking: s.thinking)
             Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: pack.corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: pack.corrections)
+            if current == job { finishedJob = current }
+            let typedEarly = early?.job == current ? early?.text : nil
             if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                finishWithProblem("No words were heard in that recording.", job: current)
+                if let typedEarly = typedEarly {
+                    // Gemini heard nothing but the live text did: keep what is typed.
+                    _ = keep(transcript: typedEarly, finalText: typedEarly, model: LiveText.model, truncated: false)
+                    settle(job: current)
+                } else {
+                    finishWithProblem("No words were heard in that recording.", job: current)
+                }
                 return
             }
-            // Kept even if the keyboard has gone away, so the words are never lost:
-            // the app adds it to History, and it is copied if that setting is on.
-            // The sound of a short dictation goes along too, so correcting it in the app can teach SayLah.
-            Kit.post(HistoryEntry(style: o.style, level: s.tidy, transcript: transcript, finalText: finalText, durationSec: length,
-                                  model: r.model, samplesUsed: samples.count, truncated: r.truncated, source: "keyboard"),
-                     wav: s.learnFromFixes && length <= 30 ? wav : nil)
-            if s.copyToClipboard { UIPasteboard.general.string = finalText }
-            let out = (s.trailingSpace && !finalText.hasSuffix("\n") && !finalText.hasSuffix(" ")) ? finalText + " " : finalText
-            Bridge.writeLast(text: out, exact: transcript)
+            let out = keep(transcript: transcript, finalText: finalText, model: r.model, truncated: r.truncated)
+            if let typedEarly = typedEarly {
+                let unchanged = current == job
+                settle(job: current)
+                if unchanged, out != typedEarly { onBetterText?(typedEarly, out) }
+                return
+            }
             guard current == job else { return }
+            endLiveText()
             phase = .idle
             onText?(out)
         } catch {
             if let problem = error as? GeminiError { Kit.noteDailyLimits(problem.dailyLimited) }
-            finishWithProblem(error.localizedDescription, job: current)
+            // Gemini could not write it up. If the live text heard the words, use that instead of losing them.
+            let heard = await heardTask.value
+            if early?.job == current {
+                // Already typed. Keep it, and say why it was not tidied.
+                _ = keep(transcript: heard, finalText: heard, model: LiveText.model, truncated: false)
+                let stillHere = current == job
+                settle(job: current)
+                if stillHere { onNote?("Kept the live text. \(error.localizedDescription)") }
+            } else if !heard.isEmpty {
+                let out = keep(transcript: heard, finalText: heard, model: LiveText.model, truncated: false)
+                guard current == job else { return }
+                endLiveText()
+                phase = .idle
+                onText?(out)
+                onNote?("Typed the live text. \(error.localizedDescription)")
+            } else {
+                finishWithProblem(error.localizedDescription, job: current)
+            }
         }
+    }
+
+    /// The write-up of a dictation whose live text was typed early is over.
+    private func settle(job current: Int) {
+        if early?.job == current { early = nil }
+        guard current == job else { return }
+        tidying = false
+        if phase == .idle { endLiveText() }
     }
 
     private func finishWithProblem(_ message: String, job current: Int) {
         guard current == job else { return }
+        endLiveText()
         phase = .idle
         onProblem?(message, false)
     }

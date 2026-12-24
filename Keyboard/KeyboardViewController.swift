@@ -64,9 +64,18 @@ final class KeyboardViewController: UIInputViewController {
     var localMicAllowed = true
     var audioSourceOverride: KeyboardAudioSource?
     var geminiOverride: GeminiClient?
+    /// The tests' stand-in for the live-text connection. Without one, a test never connects to Google.
+    var liveSocketOverride: (() -> LiveSocket)?
     /// Recording here failed, so the mic button opens the app until the keyboard is next loaded.
     private(set) var localMicBroken = false
     private var local: LocalDictation?
+    /// Live text typed the moment speech ended, which the tidied version may still replace.
+    private var pendingEarly: String?
+    /// Hold to talk: when the mic key went down, and whether that press started the recording.
+    private var micDownAt = Date.distantPast
+    private var startedByPress = false
+    /// Holding the mic key at least this long makes letting go stop the recording.
+    static let holdSeconds = 0.5
     /// The most recent dictation, for the Last button.
     private var lastDictation: Bridge.Last?
     private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
@@ -88,6 +97,9 @@ final class KeyboardViewController: UIInputViewController {
     let candidateStack = UIStackView()
     let composingLabel = UILabel()
     let rowsStack = UIStackView()
+    /// Covers the keys while listening, showing the words as they are heard.
+    let livePanel = UIView()
+    let liveLabel = UILabel()
     private var heightConstraint: NSLayoutConstraint?
 
     // MARK: lifecycle
@@ -210,8 +222,11 @@ final class KeyboardViewController: UIInputViewController {
         micButton.tintColor = .white
         micButton.backgroundColor = .systemBlue
         micButton.layer.cornerRadius = 20
+        micButton.addTarget(self, action: #selector(micDown), for: .touchDown)
         micButton.addTarget(self, action: #selector(micTapped), for: .touchUpInside)
+        micButton.addTarget(self, action: #selector(micLetGo), for: [.touchUpOutside, .touchCancel])
         micButton.accessibilityLabel = "Dictate"
+        micButton.accessibilityHint = "Tap to start and tap again to stop, or hold while you speak"
         micButton.translatesAutoresizingMaskIntoConstraints = false
         micButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
         micButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
@@ -283,6 +298,40 @@ final class KeyboardViewController: UIInputViewController {
             rowsStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -3),
             rowsStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4)
         ])
+
+        // Live text: the newest words sit at the bottom, and older lines slide up out of sight.
+        livePanel.translatesAutoresizingMaskIntoConstraints = false
+        livePanel.clipsToBounds = true
+        livePanel.isHidden = true
+        livePanel.isUserInteractionEnabled = false
+        liveLabel.translatesAutoresizingMaskIntoConstraints = false
+        liveLabel.numberOfLines = 0
+        liveLabel.font = .systemFont(ofSize: 18)
+        liveLabel.adjustsFontForContentSizeCategory = false
+        liveLabel.accessibilityIdentifier = "live-text"
+        livePanel.addSubview(liveLabel)
+        root.addSubview(livePanel)
+        NSLayoutConstraint.activate([
+            livePanel.topAnchor.constraint(equalTo: rowsStack.topAnchor),
+            livePanel.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            livePanel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            livePanel.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            liveLabel.leadingAnchor.constraint(equalTo: livePanel.leadingAnchor, constant: 16),
+            liveLabel.trailingAnchor.constraint(equalTo: livePanel.trailingAnchor, constant: -16),
+            liveLabel.bottomAnchor.constraint(equalTo: livePanel.bottomAnchor, constant: -14)
+        ])
+    }
+
+    /// Shows the words heard so far, or a hint before the first ones arrive.
+    private func updateLive() {
+        let heard = local?.liveText ?? ""
+        if heard.isEmpty {
+            liveLabel.textColor = .secondaryLabel
+            liveLabel.text = local?.phase == .writing ? "" : "Speak now. Your words appear here as you talk."
+        } else {
+            liveLabel.textColor = .label
+            liveLabel.text = heard
+        }
     }
 
     /// Updates letters and the shift key for the current shift state. Keys are
@@ -849,7 +898,48 @@ final class KeyboardViewController: UIInputViewController {
         refreshStatus()
     }
 
+    /// Hold to talk: the recording starts as the finger lands, so a held key
+    /// can be let go to stop. A quick tap leaves it listening until the next tap.
+    @objc private func micDown() {
+        startedByPress = false
+        micDownAt = Date()
+        let config = Bridge.readConfig()
+        guard config.holdToTalk, config.ready, config.hasKey, !(local?.isBusy ?? false) else { return }
+        let state = Bridge.readState()
+        guard !(state.isAlive && state.micReady), let local = prepareLocalMic(config: config) else { return }
+        commitPinyinRaw()
+        noteUntil = Date.distantPast
+        if !styleChosen { style = config.defaultStyle }
+        waitingForApp = false
+        local.start(style: style)
+        startedByPress = true
+        signalFeedback()
+        refreshStatus()
+    }
+
+    /// The finger left the mic key. After a hold, that ends the recording.
+    @objc private func micLetGo() {
+        guard startedByPress else { return }
+        startedByPress = false
+        guard Date().timeIntervalSince(micDownAt) >= KeyboardViewController.holdSeconds, let local = local else { return }
+        switch local.phase {
+        case .listening:
+            local.stop()
+            signalFeedback()
+        case .starting:
+            local.cancel()
+            flash("The microphone was still starting. Try again.")
+        case .idle, .writing:
+            break
+        }
+        refreshStatus()
+    }
+
     @objc private func micTapped() {
+        if startedByPress {
+            micLetGo()
+            return
+        }
         commitPinyinRaw()
         noteUntil = Date.distantPast
         let config = Bridge.readConfig()
@@ -920,6 +1010,12 @@ final class KeyboardViewController: UIInputViewController {
         let source = audioSourceOverride ?? WebAudioCapture()
         let made = LocalDictation(source: source)
         made.client = geminiOverride
+        made.makeLiveSocket = liveSocketOverride ?? (geminiOverride == nil && audioSourceOverride == nil ? { WebLiveSocket() } : nil)
+        // Also shows or hides the panel: live text can stop working mid-recording.
+        made.onLive = { [weak self] in self?.refreshStatus() }
+        made.onEarlyText = { [weak self] text in self?.typeDictation(text, early: true) }
+        made.onBetterText = { [weak self] early, better in self?.replaceEarly(early, with: better) }
+        made.onNote = { [weak self] message in self?.flash(message, seconds: 6) }
         made.onChange = { [weak self] in self?.refreshStatus() }
         made.onLevel = { [weak self, weak made] in self?.meter.level = made?.level ?? 0 }
         made.onText = { [weak self] text in self?.typeDictation(text) }
@@ -974,13 +1070,43 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// Types a finished dictation and offers Undo for a few seconds.
-    private func typeDictation(_ text: String) {
+    /// `early` marks live text that the tidied version may replace in a moment.
+    private func typeDictation(_ text: String, early: Bool = false) {
         lastDictation = Bridge.readLast()
         commitPinyinRaw()
+        pendingEarly = early ? text : nil
         proxy.insertText(text)
         lastInsertCount = text.count
         undoUntil = Date().addingTimeInterval(8)
         waitingForApp = false
+        lastCorrection = nil
+        updateShiftForContext()
+        refreshSuggestions()
+        refreshStatus()
+    }
+
+    /// Swaps live text that was typed a moment ago for its tidied version,
+    /// but only if it is still exactly what sits before the cursor. If the
+    /// person has typed, deleted, sent or moved on, their text is left alone
+    /// (the tidied version is still under Last).
+    private func replaceEarly(_ early: String, with better: String) {
+        lastDictation = Bridge.readLast()
+        guard pendingEarly == early else {
+            refreshStatus()
+            return
+        }
+        pendingEarly = nil
+        let before = proxy.documentContextBeforeInput ?? ""
+        // Some apps only report the last part of a long text; then all of what is reported must be ours.
+        let stillThere = !before.isEmpty && (before.hasSuffix(early) || (early.hasSuffix(before) && before.count >= min(early.count, 12)))
+        guard stillThere else {
+            refreshStatus()
+            return
+        }
+        for _ in 0..<early.count { proxy.deleteBackward() }
+        proxy.insertText(better)
+        lastInsertCount = better.count
+        undoUntil = Date().addingTimeInterval(8)
         lastCorrection = nil
         updateShiftForContext()
         refreshSuggestions()
@@ -1040,6 +1166,7 @@ final class KeyboardViewController: UIInputViewController {
         guard lastInsertCount > 0 else { return }
         for _ in 0..<lastInsertCount { proxy.deleteBackward() }
         lastInsertCount = 0
+        pendingEarly = nil
         undoUntil = Date.distantPast
         refreshStatus()
     }
@@ -1081,6 +1208,8 @@ final class KeyboardViewController: UIInputViewController {
             busy = true
         } else if Date() < noteUntil {
             text = shownNote
+        } else if local?.tidying == true {
+            text = "Typed. Tidying…"
         } else if alive && state.phase == .error && !state.message.isEmpty {
             text = state.message
         } else if waitingForApp {
@@ -1120,6 +1249,14 @@ final class KeyboardViewController: UIInputViewController {
         meter.isHidden = !(listening && barFree)
         cancelButton.isHidden = !((listening || here == .starting) && barFree)
         lastButton.isHidden = !(barFree && !active && undoButton.isHidden && lastDictation != nil && fullAccess)
+        // Live text takes the place of the keys while the keyboard is listening.
+        let showLive = (here == .listening || here == .writing) && (local?.liveActive ?? false)
+        if livePanel.isHidden == showLive {
+            livePanel.isHidden = !showLive
+            rowsStack.alpha = showLive ? 0 : 1
+            rowsStack.isUserInteractionEnabled = !showLive
+        }
+        if showLive { updateLive() }
     }
 }
 
