@@ -164,6 +164,8 @@ async def main(folder):
         items = items[:limit]
     print("Model:", MODEL, "| recordings:", len(items))
     scores, failures = {}, 0
+    # The keyboard says exactly when speech starts and ends (the mic key going
+    # down and up), so that is how most of the test is run.
     for n, item in enumerate(items):
         pcm = pcm16k(os.path.join(folder, item["file"]))
         seconds = len(pcm) / 32000
@@ -171,7 +173,7 @@ async def main(folder):
         print("   said: ", item.get("text", "")[:300])
         vocabulary = SINGLISH + item.get("words", [])
         try:
-            r = await run(key, pcm, vocabulary, show=(n == 0))
+            r = await run(key, pcm, vocabulary, manual=True, show=(n == 0))
         except Exception as e:  # keep going: one bad recording should not hide the rest
             failures += 1
             print("   FAILED:", safe(e, key))
@@ -179,11 +181,6 @@ async def main(folder):
                 print("\nThree failures and no success: stopping.")
                 return 1
             continue
-        if n == 0:
-            print("   how the live text grew:")
-            for t, text in r["interims"][:8]:
-                print("      %5.1f s  %s" % (t - (r["ended"] - seconds), text[:120]))
-            print("   other messages:", [kinds for _, kinds in r["other"]][:6])
         score, _ = report(item, seconds, r, key)
         if score is not None:
             scores.setdefault(item.get("source", "?"), []).append(score)
@@ -192,26 +189,35 @@ async def main(folder):
     for source, values in scores.items():
         print("%3d%%  %s (%d)" % (round(100 * sum(values) / len(values)), source, len(values)))
 
-    # Push-to-talk style: the keyboard says exactly when speech starts and ends.
-    print("\n=== Told when speech starts and ends (as hold-to-talk would) ===")
-    for item in items[:3]:
-        pcm = pcm16k(os.path.join(folder, item["file"]))
-        print("\n%s" % item["file"])
-        try:
-            r = await run(key, pcm, SINGLISH + item.get("words", []), manual=True, show=(item is items[0]))
-            report(item, len(pcm) / 32000, r, key)
-        except Exception as e:
-            print("   FAILED:", safe(e, key))
+    # One long dictation: several recordings back to back with short pauses, twice over.
+    real = [i for i in items if i["file"].startswith(("nsc-part1", "nsc-part2", "nsc-part3"))]
+    if len(real) >= 3:
+        pause = b"\0" * int(32000 * 0.7)
+        joined = pause.join(pcm16k(os.path.join(folder, i["file"])) for i in real)
+        joined = joined + pause + joined
+        said = " ".join(i["text"] for i in real)
+        long_item = {"text": said + " " + said}
+        for manual in (True, False):
+            print("\n=== One long dictation, %.0f s, %s ===" % (
+                len(joined) / 32000, "keyboard says when speech starts and ends" if manual else "Google decides where speech starts and ends"))
+            try:
+                r = await run(key, joined, SINGLISH, manual=manual)
+            except Exception as e:
+                print("   FAILED:", safe(e, key))
+                continue
+            origin = r["ended"] - len(joined) / 32000
+            marks = [(t, "live ", text) for t, text in r["interims"][::6]] + [(t, "FINAL", text) for t, text in r["finals"]]
+            for t, kind, text in sorted(marks):
+                print("   %5.1f s  %s %3d chars  …%s" % (t - origin, kind, len(text), text[-70:]))
+            print("   other messages:", sorted({" ".join(kinds) for _, kinds in r["other"]}))
+            report(long_item, len(joined) / 32000, r, key)
 
-    # Google's own tidy-up mode, on the change-of-mind sentences.
-    minds = [i for i in items if i["file"].startswith("mind-")]
-    if minds:
-        print("\n=== Google's 'smart' mode on the change-of-mind sentences ===")
-    for item in minds:
+    print("\n=== Google decides where speech starts and ends, first recordings ===")
+    for item in items[:4] + [i for i in items if i["file"] == "nsc-part4-0.wav"]:
         pcm = pcm16k(os.path.join(folder, item["file"]))
         print("\n%s" % item["file"])
         try:
-            r = await run(key, pcm, SINGLISH, mode="SMART")
+            r = await run(key, pcm, SINGLISH + item.get("words", []))
             report(item, len(pcm) / 32000, r, key)
         except Exception as e:
             print("   FAILED:", safe(e, key))
