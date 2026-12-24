@@ -21,6 +21,36 @@ struct Clip: Decodable {
     /// sentences where the speaker changes their mind.
     var typed: [String]?
     var not_typed: [String]?
+    /// What Whisper heard, when Tools/whisper_samples.py has been run on the folder.
+    var whisper_small: String?
+    var whisper_turbo: String?
+}
+
+struct Tally {
+    var errors = 0
+    var tokens = 0
+    var clips = 0
+}
+
+/// Asks Gemini, waiting and trying again when it says to slow down or is busy.
+func ask(_ client: GeminiClient, key: String, models: [String], system: String, parts: [Prompt.Part], thinking: String) async throws -> GeminiResult {
+    var attempt = 0
+    while true {
+        do {
+            return try await client.generate(apiKey: key, models: models, system: system, parts: parts, thinking: thinking)
+        } catch let error as GeminiError {
+            attempt += 1
+            if error.kind == .quota && !error.daily && attempt < 4 {
+                let wait = min(70, max(error.retryAfterSec, 20))
+                say("  (Gemini asked to slow down; waiting \(wait) s)")
+                try await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
+            } else if (error.kind == .busy || error.kind == .timeout) && attempt < 3 {
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+            } else {
+                throw error
+            }
+        }
+    }
 }
 
 struct Outcome {
@@ -87,6 +117,118 @@ let special = listed.filter { !($0.typed ?? []).isEmpty } + listed.filter { ($0.
 let clips = special + listed.filter { ($0.typed ?? []).isEmpty && ($0.expect ?? []).isEmpty }
 
 let client = GeminiClient()
+
+// SAYLAH_COMPARE=1: Whisper on the phone against Gemini. For each recording:
+// what Whisper heard by itself (two sizes), what Gemini heard from the sound,
+// and what Gemini made of Whisper's text without hearing the sound.
+if environment["SAYLAH_COMPARE"] == "1" {
+    let methods = ["Whisper small, alone", "Whisper large-v3-turbo, alone", "Gemini hears the sound", "Whisper turbo, then Gemini"]
+    var tallies: [String: [String: Tally]] = [:]
+    var kinds: [String] = []
+    var answeredBy: [String: Int] = [:]
+    var limitReached = false
+    var paired = 0
+    // The most telling recordings first, in case the free allowance runs out part-way.
+    let order = ["mix-", "nsc-part2", "nsc-part1", "nsc-part3", "synthetic-", "nsc-"]
+    let withWhisper = listed.filter { !($0.whisper_turbo ?? "").isEmpty }
+    var queue: [Clip] = []
+    for prefix in order {
+        for clip in withWhisper where clip.file.hasPrefix(prefix) && !queue.contains(where: { $0.file == clip.file }) { queue.append(clip) }
+    }
+    if queue.isEmpty { stop("No recording has Whisper's text. Run Tools/whisper_samples.py on the folder first.") }
+    say("Comparing \(queue.count) recordings. Gemini models: \(models.joined(separator: ", then ")).\n")
+
+    for (index, clip) in queue.enumerated() {
+        if !kinds.contains(clip.source) { kinds.append(clip.source) }
+        say("[\(index + 1)/\(queue.count)] \(clip.source) · \(clip.file)")
+        say("  said:              \(clip.text)")
+        var lines: [(String, String, Score.Result)] = []
+        let small = clip.whisper_small ?? ""
+        let turbo = clip.whisper_turbo ?? ""
+        lines.append((methods[0], small, Score.errorRate(reference: clip.text, hypothesis: small)))
+        lines.append((methods[1], turbo, Score.errorRate(reference: clip.text, hypothesis: turbo)))
+        say("  Whisper small:     \(small)  [\(lines[0].2.errors) of \(lines[0].2.refTokens) wrong]")
+        say("  Whisper turbo:     \(turbo)  [\(lines[1].2.errors) of \(lines[1].2.refTokens) wrong]")
+
+        if !limitReached {
+            do {
+                var options = Prompt.Options()
+                options.level = .clean
+                options.style = .casual
+                options.numbersAsWords = true
+                options.corrections = (clip.words ?? []).map { Correction(meant: $0) }
+                let system = Prompt.systemInstruction(options)
+                let audio = try Data(contentsOf: folder.appendingPathComponent(clip.file))
+                let heard = try await ask(client, key: apiKey, models: models, system: system,
+                                          parts: Prompt.userParts(audioBase64: audio.base64EncodedString(), references: []), thinking: defaults.thinking)
+                try? await Task.sleep(nanoseconds: 13_000_000_000)
+                // The same model for both, so the only difference is hearing the sound or reading Whisper's text.
+                let same = [heard.model] + models.filter { $0 != heard.model }
+                let mended = try await ask(client, key: apiKey, models: same, system: system,
+                                           parts: Prompt.userParts(heardText: turbo), thinking: defaults.thinking)
+                let a = Score.errorRate(reference: clip.text, hypothesis: heard.transcript)
+                let b = Score.errorRate(reference: clip.text, hypothesis: mended.transcript)
+                say("  Gemini, sound:     \(heard.transcript)  [\(a.errors) of \(a.refTokens) wrong · \(heard.model)]")
+                say("  Whisper + Gemini:  \(mended.transcript)  [\(b.errors) of \(b.refTokens) wrong · \(mended.model)]")
+                if heard.model == mended.model {
+                    lines.append((methods[2], heard.transcript, a))
+                    lines.append((methods[3], mended.transcript, b))
+                    answeredBy[heard.model, default: 0] += 1
+                    paired += 1
+                    // Only recordings with all four answers go into the table, so the columns compare like with like.
+                    for (method, _, score) in lines {
+                        var tally = tallies[method]?[clip.source] ?? Tally()
+                        tally.errors += score.errors
+                        tally.tokens += score.refTokens
+                        tally.clips += 1
+                        tallies[method, default: [:]][clip.source] = tally
+                    }
+                } else {
+                    say("  (left out of the table: the two answers came from different models)")
+                }
+            } catch let error as GeminiError {
+                say("  Gemini FAILED: \(error.localizedDescription)")
+                if error.kind == .quota && error.daily {
+                    limitReached = true
+                    say("  The free daily limit is used up; the remaining recordings show Whisper only.")
+                }
+            } catch {
+                say("  FAILED: \(error.localizedDescription)")
+            }
+            try? await Task.sleep(nanoseconds: 13_000_000_000)
+        }
+        say("")
+    }
+
+    var summary = "## Whisper on the phone against Gemini\n\n"
+    summary += "\(paired) of \(queue.count) recordings got all four answers. Gemini model used: "
+        + answeredBy.sorted { $0.value > $1.value }.map { "\($0.key) (\($0.value))" }.joined(separator: ", ") + ".\n\n"
+    summary += "Words wrong:\n\n| Recordings | Count | " + methods.joined(separator: " | ") + " |\n|---|---|" + methods.map { _ in "---|" }.joined() + "\n"
+    for kind in kinds {
+        let count = tallies[methods[0]]?[kind]?.clips ?? 0
+        if count == 0 { continue }
+        summary += "| \(kind) | \(count) |"
+        for method in methods {
+            let t = tallies[method]?[kind] ?? Tally()
+            summary += " \(percent(t.errors, t.tokens)) |"
+        }
+        summary += "\n"
+    }
+    summary += "| All | \(paired) |"
+    for method in methods {
+        let all = (tallies[method] ?? [:]).values
+        summary += " \(percent(all.reduce(0) { $0 + $1.errors }, all.reduce(0) { $0 + $1.tokens })) |"
+    }
+    summary += "\n\nSome conversation recordings have a reference that covers only part of what is said, which inflates every column alike; read the side-by-side lines in the log as the real evidence.\n"
+    say(summary)
+    if let path = environment["GITHUB_STEP_SUMMARY"], let handle = FileHandle(forWritingAtPath: path) {
+        handle.seekToEndOfFile()
+        handle.write(Data(summary.utf8))
+        handle.closeFile()
+    }
+    exit(paired == 0 ? 1 : 0)
+}
+
 var outcomes: [Outcome] = []
 say("Testing \(clips.count) recordings with \(models.joined(separator: ", then ")).\n")
 var dailyLimitReached = false

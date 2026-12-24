@@ -200,6 +200,16 @@ public enum Prompt {
         return parts
     }
 
+    /// For when a speech model on the phone has already turned the speech
+    /// into text, and Gemini is given that text instead of the sound.
+    public static func userParts(heardText: String) -> [Part] {
+        [
+            .text("No recording is attached this time. A speech recogniser on the speaker's phone has already written down what was said; its text is below. It was not trained on Singapore speech, so expect its typical mistakes: names and Singlish words turned into similar-sounding ordinary words, Mandarin written as English sounds or the other way round, and words split or joined wrongly."),
+            .text("For \"transcript\": give the recogniser's text with only its clear mishearings corrected, using the speaker's word list, the Singlish list and the sense of the sentence. When you are not sure a word is wrong, keep it. Never add words or ideas that are not there. Then write \"final\" from that transcript by the usual rules."),
+            .text("Recogniser's text: " + jsonString(cleanLine(heardText, max: 6000)))
+        ]
+    }
+
     static func jsonString(_ s: String) -> String {
         if let d = try? JSONSerialization.data(withJSONObject: [s], options: []),
            let t = String(data: d, encoding: .utf8), t.count >= 2 {

@@ -1,0 +1,54 @@
+name: Whisper test
+
+# Would Whisper on the phone be good enough, alone or followed by Gemini?
+# Runs the Singapore accent recordings through two sizes of Whisper (the open
+# speech model that can run on an iPhone), then compares, recording by
+# recording: Whisper alone, Gemini hearing the sound, and Gemini given only
+# Whisper's text. Needs the repository secret GEMINI_API_KEY for the Gemini
+# part, which uses up to two requests per recording from the free allowance.
+on:
+  workflow_dispatch:
+    inputs:
+      gemini:
+        description: "Also ask Gemini (uses the free daily allowance of the best models)."
+        type: boolean
+        default: true
+      model:
+        description: "Gemini models, in order. Leave empty for the app's smart model order."
+        required: false
+        default: ""
+
+concurrency:
+  group: whisper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whisper:
+    name: Whisper test
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the recordings
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyarrow faster-whisper opencc-python-reimplemented
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py download "$RUNNER_TEMP/samples"
+          "$RUNNER_TEMP/venv/bin/python" Tools/accent_samples.py mixed "$RUNNER_TEMP/samples"
+      - name: What Whisper heard
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" Tools/whisper_samples.py "$RUNNER_TEMP/samples"
+      - name: Build the test tool
+        if: ${{ inputs.gemini }}
+        run: |
+          set -o pipefail
+          swift build --package-path Packages/SayLahCore --product AccentCheck 2>&1 | tail -40
+      - name: Whisper against Gemini
+        if: ${{ inputs.gemini }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SAYLAH_MODEL: ${{ inputs.model }}
+          SAYLAH_COMPARE: "1"
+        run: swift run --package-path Packages/SayLahCore AccentCheck "$RUNNER_TEMP/samples"

@@ -580,6 +580,16 @@ final class LiveTextTests: XCTestCase {
         XCTAssertEqual(paused.seconds, 0, "the next stretch starts from nothing")
     }
 
+    func testTextFromAPhoneSpeechModelCanBeSentInsteadOfSound() {
+        let parts = Prompt.userParts(heardText: "I am waiting for Don to come back\nfrom strata title bowl")
+        XCTAssertFalse(parts.contains { if case .audio = $0 { return true } else { return false } }, "no sound is sent")
+        let text = parts.compactMap { part -> String? in if case .text(let t) = part { return t } else { return nil } }.joined(separator: "\n")
+        XCTAssertTrue(text.contains("No recording is attached"))
+        XCTAssertTrue(text.contains("from strata title bowl"))
+        XCTAssertTrue(text.contains("When you are not sure a word is wrong, keep it"))
+        XCTAssertTrue(text.contains("Never add words"))
+    }
+
     func testTheNewSwitchesAreOnByDefaultAndSurviveOlderSettings() throws {
         let fresh = AppSettings()
         XCTAssertTrue(fresh.liveText && fresh.typeLiveFirst && fresh.holdToTalk)
