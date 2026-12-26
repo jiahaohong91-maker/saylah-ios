@@ -29,7 +29,9 @@ final class AppFeatureTests: XCTestCase {
 
         await app.dictation.start(style: nil, source: .note)
         XCTAssertEqual(app.dictation.phase, .listening)
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        // Long enough for the stand-in microphone to be heard even when the test Mac is busy:
+        // on a loaded machine 1.2 seconds sometimes ended with nothing recorded.
+        try await Task.sleep(nanoseconds: 3_000_000_000)
         app.dictation.stop()
         await waitUntil("the note is written") { !app.dictation.isBusy }
 
