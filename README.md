@@ -254,6 +254,10 @@ At https://developer.apple.com/account/resources/identifiers/list create:
 - App ID `com.yourname.saylah` with the **App Groups** capability, using that group
 - App ID `com.yourname.saylah.keyboard` with the **App Groups** capability, using that group
 
+Capital letters count. The `APP_BUNDLE_ID` secret in step 6 must be spelled
+exactly like the App ID, capitals included. The App Group may be capitalised
+differently; the upload uses whatever spelling Apple has.
+
 ### 4. Create the app record
 
 In App Store Connect (https://appstoreconnect.apple.com) choose Apps, then the
@@ -297,8 +301,8 @@ outside your team and for the App Store.
 Run **Build and test** first and check it is green. Then Actions tab >
 **Upload to TestFlight** > Run workflow. When it finishes, the
 build appears in App Store Connect under TestFlight after Apple processes it.
-This workflow has never run (it needs your Apple account), so expect the
-first attempt to need a fix or two; its log says what went wrong.
+The first upload went through on 26 December 2026 (build 5), after three
+fixes found along the way. If a later run stops, its log says what went wrong.
 
 ### 9. Test on your own iPhone
 
