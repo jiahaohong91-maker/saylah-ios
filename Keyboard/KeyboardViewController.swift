@@ -203,9 +203,22 @@ final class KeyboardViewController: UIInputViewController {
     /// they begin a system swipe, which makes the outer keys (q, a, p, l and
     /// the bottom row) feel late. Tell it to pass them on at once.
     private func releaseEdgeTouches() {
-        view.window?.gestureRecognizers?.forEach { recognizer in
-            if recognizer.delaysTouchesBegan { recognizer.delaysTouchesBegan = false }
+        // The recognizers that hold touches back sit on the views that iOS
+        // wraps the keyboard in, all the way up to its window.
+        var holder: UIView? = view
+        while let wrapper = holder {
+            wrapper.gestureRecognizers?.forEach { recognizer in
+                if recognizer.delaysTouchesBegan { recognizer.delaysTouchesBegan = false }
+            }
+            holder = wrapper.superview
         }
+        // iOS forgets this request when the keyboard changes size or app, so it is asked again each time.
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+    }
+
+    /// Ask iOS to let the keyboard have a touch at the screen's edges before its own edge swipes.
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+        [.left, .right, .bottom]
     }
 
     override func viewDidLayoutSubviews() {
