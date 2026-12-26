@@ -21,7 +21,15 @@ final class EnglishHelper {
     let language: String
     private var userWords: [String] = []
     private var protected: Set<String> = EnglishHelper.everydaySinglish
-    private(set) var kept: Set<String>
+    private var keptWords: Set<String>
+    /// The spelling dictionary is slow enough to hold up typing, so everything
+    /// here runs on this one queue. Suggestions are worked out on it in the
+    /// background; the quick calls from the keyboard wait their turn on it.
+    private let work = DispatchQueue(label: "saylah.english", qos: .userInitiated)
+    /// Corrections already worked out, so that moving on from a word costs nothing.
+    private var remembered: [String: String?] = [:]
+
+    var kept: Set<String> { work.sync { keptWords } }
 
     /// Used when the app's word list cannot be read (no Full Access).
     static let everydaySinglish: Set<String> = [
@@ -41,25 +49,38 @@ final class EnglishHelper {
     init(kept: [String]) {
         let available = UITextChecker.availableLanguages
         language = ["en_SG", "en_GB", "en_US", "en"].first { available.contains($0) } ?? "en_US"
-        self.kept = Set(kept.map { $0.lowercased() })
+        keptWords = Set(kept.map { $0.lowercased() })
+    }
+
+    /// Loads the spelling dictionary before the first key is pressed.
+    func warmUp() {
+        work.async {
+            _ = self.checker.completions(forPartialWordRange: NSRange(location: 0, length: 2), in: "th", language: self.language)
+        }
     }
 
     /// The user's own words and the Singlish list, sent by the app.
     func setWords(_ words: [String]) {
-        if words == userWords { return }
-        userWords = words
-        var set = EnglishHelper.everydaySinglish
-        for entry in words {
-            for piece in entry.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
-                set.insert(String(piece))
+        work.sync {
+            if words == userWords { return }
+            userWords = words
+            var set = EnglishHelper.everydaySinglish
+            for entry in words {
+                for piece in entry.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
+                    set.insert(String(piece))
+                }
             }
+            protected = set
+            remembered.removeAll()
         }
-        protected = set
     }
 
     func keep(_ word: String) {
-        kept.insert(word.lowercased())
-        if kept.count > 500, let any = kept.first { kept.remove(any) }
+        work.sync {
+            keptWords.insert(word.lowercased())
+            if keptWords.count > 500, let any = keptWords.first { keptWords.remove(any) }
+            remembered.removeAll()
+        }
     }
 
     /// The run of English letters right before the cursor.
@@ -106,7 +127,7 @@ final class EnglishHelper {
     }
 
     private func isKnown(_ lower: String) -> Bool {
-        protected.contains(lower) || kept.contains(lower)
+        protected.contains(lower) || keptWords.contains(lower)
     }
 
     private func range(of word: String) -> NSRange {
@@ -115,6 +136,34 @@ final class EnglishHelper {
 
     /// What the word should become when the user moves on, or nil to leave it alone.
     func correction(for word: String, startsSentence: Bool) -> String? {
+        work.sync { rememberedCorrection(for: word, startsSentence: startsSentence) }
+    }
+
+    /// Up to three things to offer above the keys while a word is being typed.
+    func suggestions(for word: String, startsSentence: Bool, correct: Bool) -> [Suggestion] {
+        work.sync { findSuggestions(for: word, startsSentence: startsSentence, correct: correct) }
+    }
+
+    /// The same, worked out in the background and handed back on the main thread.
+    func suggestions(for word: String, startsSentence: Bool, correct: Bool, then: @escaping ([Suggestion]) -> Void) {
+        work.async {
+            let found = self.findSuggestions(for: word, startsSentence: startsSentence, correct: correct)
+            DispatchQueue.main.async { then(found) }
+        }
+    }
+
+    // Everything below runs on `work`.
+
+    private func rememberedCorrection(for word: String, startsSentence: Bool) -> String? {
+        let key = (startsSentence ? "1" : "0") + word
+        if let known = remembered[key] { return known }
+        let found = findCorrection(for: word, startsSentence: startsSentence)
+        if remembered.count > 300 { remembered.removeAll() }
+        remembered[key] = found
+        return found
+    }
+
+    private func findCorrection(for word: String, startsSentence: Bool) -> String? {
         let lower = word.lowercased()
         if lower.isEmpty || isKnown(lower) { return nil }
         if let fixed = EnglishHelper.contractions[lower] {
@@ -136,8 +185,7 @@ final class EnglishHelper {
         return fixed == word ? nil : fixed
     }
 
-    /// Up to three things to offer above the keys while a word is being typed.
-    func suggestions(for word: String, startsSentence: Bool, correct: Bool) -> [Suggestion] {
+    private func findSuggestions(for word: String, startsSentence: Bool, correct: Bool) -> [Suggestion] {
         if word.isEmpty { return [] }
         let lower = word.lowercased()
         var out: [Suggestion] = []
@@ -145,7 +193,7 @@ final class EnglishHelper {
             if text.isEmpty || text == word || out.contains(where: { $0.text.lowercased() == text.lowercased() }) { return }
             out.append(Suggestion(text: text, correction: correction))
         }
-        if correct, let fixed = correction(for: word, startsSentence: startsSentence) {
+        if correct, let fixed = rememberedCorrection(for: word, startsSentence: startsSentence) {
             out.append(Suggestion(text: word, asTyped: true))
             add(fixed, correction: true)
         }

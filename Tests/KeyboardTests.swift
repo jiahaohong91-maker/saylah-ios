@@ -226,6 +226,102 @@ final class KeyboardTypingTests: XCTestCase {
     }
 
     /// Typing with two thumbs: the second key is already down when the first is released.
+    private func waitUntil(_ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(condition(), "timed out waiting for: \(what)", file: file, line: line)
+    }
+
+    /// Fast typing with two thumbs: the next key is touched before the last one is let go.
+    func testFastTypingComesOutInTheOrderTouched() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        // A field that wants no capitals and no corrections, so only the order is tested.
+        rig.field.autocapitalizationType = .none
+        rig.field.autocorrectionType = .no
+        rig.keyboard.textDidChange(nil)
+
+        rig.press(.char("h"))
+        XCTAssertEqual(rig.field.text, "", "a single key types when it is let go")
+        rig.press(.char("i"))
+        XCTAssertEqual(rig.field.text, "h", "touching the next key types the one still held")
+        rig.lift(.char("i"))
+        XCTAssertEqual(rig.field.text, "hi")
+        rig.lift(.char("h"))
+        XCTAssertEqual(rig.field.text, "hi", "letting go of the first key afterwards types nothing more")
+
+        // Three keys down at once, let go in a jumble.
+        rig.press(.char("y"))
+        rig.press(.char("o"))
+        rig.press(.char("u"))
+        rig.lift(.char("o"))
+        rig.lift(.char("u"))
+        rig.lift(.char("y"))
+        XCTAssertEqual(rig.field.text, "hiyou")
+
+        // Space, delete and the other keys also type a held letter first.
+        rig.press(.char("a"))
+        rig.press(.space)
+        rig.lift(.space)
+        rig.lift(.char("a"))
+        XCTAssertEqual(rig.field.text, "hiyoua ")
+
+        // The same key twice in a row still types twice.
+        rig.type("ll")
+        XCTAssertEqual(rig.field.text, "hiyoua ll")
+
+        // And in Chinese, the letters reach the word in the order touched.
+        rig.tap(.space)
+        rig.tap(.language)
+        rig.press(.char("n"))
+        rig.press(.char("i"))
+        rig.lift(.char("n"))
+        rig.lift(.char("i"))
+        XCTAssertEqual(rig.field.marked, "ni")
+    }
+
+    /// As on a real iPhone: suggestions and word choices are worked out a
+    /// moment after the key, never during it.
+    func testTypingDoesNotWaitForSuggestions() async {
+        let rig = KeyboardRig { $0.deferTypingHelp = true }
+        defer { rig.close() }
+        rig.type("recieve")
+        XCTAssertEqual(rig.field.text, "Recieve", "the letters are typed at once")
+        XCTAssertTrue(rig.candidates.isEmpty, "nothing has been looked up during the key presses")
+        await waitUntil("the suggestions to arrive") { rig.candidates.contains("Receive") }
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Receive ", "the word is still fixed on space")
+
+        // Space straight after the letters, before any suggestion has arrived.
+        rig.type("recieve")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "Receive receive ", "a word is fixed even when space comes before the suggestions")
+        await waitUntil("the bar to clear") { rig.candidates.isEmpty }
+
+        // A suggestion tapped just after the word has moved on does nothing.
+        rig.type("recieve")
+        await waitUntil("suggestions for the new word") { rig.candidates.contains("receive") }
+        rig.tap(.space)
+        XCTAssertTrue(rig.candidates.contains("receive"), "the bar is a moment behind the typing")
+        rig.tapCandidate("receive")
+        XCTAssertEqual(rig.field.text, "Receive receive receive ", "a suggestion for the last word does not land after it")
+
+        // Chinese: space straight after the letters takes the right first choice.
+        rig.tap(.language)
+        rig.type("nihao")
+        XCTAssertEqual(rig.field.marked, "nihao")
+        rig.tap(.space)
+        XCTAssertTrue(rig.field.text.hasSuffix("你好"), "got \(rig.field.text)")
+        rig.type("women")
+        await waitUntil("the word choices to arrive") { rig.candidates.first == "我们" }
+        await waitUntil("the rest of the choices to follow") { rig.candidates.count > 10 }
+        rig.tapCandidate("我们")
+        XCTAssertTrue(rig.field.text.hasSuffix("你好我们"), "got \(rig.field.text)")
+    }
+
     func testKeysSurviveWhileShiftChanges() {
         let rig = KeyboardRig()
         defer { rig.close() }

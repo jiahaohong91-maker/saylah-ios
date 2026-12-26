@@ -84,6 +84,9 @@ final class KeyboardRig {
         keyboard.globeOverride = true
         // Recording inside the keyboard stays off unless a test asks for it.
         keyboard.localMicAllowed = false
+        // Suggestions and word choices appear at once, so a test can read them
+        // straight after typing. Tests of the waiting itself switch this back on.
+        keyboard.deferTypingHelp = false
         configure?(keyboard)
         keyboard.loadViewIfNeeded()
         keyboard.view.frame = frame
@@ -134,6 +137,24 @@ final class KeyboardRig {
         } else {
             button.sendActions(for: .touchUpInside)
         }
+    }
+
+    /// A finger lands on a key and stays there.
+    func press(_ key: Key, file: StaticString = #filePath, line: UInt = #line) {
+        guard let button = keys.first(where: { $0.key == key }) else {
+            XCTFail("there is no \(key) key on this page", file: file, line: line)
+            return
+        }
+        button.sendActions(for: .touchDown)
+    }
+
+    /// The finger lifts off the key it was pressing.
+    func lift(_ key: Key, file: StaticString = #filePath, line: UInt = #line) {
+        guard let button = keys.first(where: { $0.key == key }) else {
+            XCTFail("there is no \(key) key on this page", file: file, line: line)
+            return
+        }
+        button.sendActions(for: .touchUpInside)
     }
 
     /// Presses letter and symbol keys one by one.

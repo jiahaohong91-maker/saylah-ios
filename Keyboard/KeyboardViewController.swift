@@ -26,6 +26,22 @@ final class KeyboardViewController: UIInputViewController {
     // English typing help
     private lazy var english = EnglishHelper(kept: defaults.stringArray(forKey: "keptWords") ?? [])
     private var suggestions: [EnglishHelper.Suggestion] = []
+    /// The word the suggestions on show were worked out for.
+    private var suggestionsWord = ""
+    /// Suggestions and word choices are worked out a moment after a key, not
+    /// during it, so that a letter appears the instant its key is pressed.
+    /// The tests switch this off to see the result straight away.
+    var deferTypingHelp = true
+    private var suggestionWork: DispatchWorkItem?
+    private var suggestionTicket = 0
+    private var candidateWork: DispatchWorkItem?
+    private var moreCandidatesWork: DispatchWorkItem?
+    /// The letters `candidates` was worked out for.
+    private var candidatesFor = ""
+    /// A letter key still under a finger. Touching another key types it at
+    /// once, as on the Apple keyboard, so fast two-thumb typing comes out in
+    /// the order the keys were touched.
+    private weak var heldKey: KeyButton?
     /// The last auto-correction, so one tap on delete can take it back.
     private var lastCorrection: (typed: String, changedTo: String)?
     /// A word the user just restored: leave it alone this time.
@@ -160,6 +176,19 @@ final class KeyboardViewController: UIInputViewController {
         Task { await OnDevice.keyboardTrialIfAsked() }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // iOS holds back touches near the screen edges while it decides whether
+        // they begin a system swipe, which makes the outer keys feel late.
+        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+        // Load the dictionaries now, not on the first key.
+        if config.keyHaptics && fullAccess { tapFeedback.prepare() }
+        english.warmUp()
+        if chinese {
+            DispatchQueue.main.async { [weak self] in _ = self?.engine }
+        }
+    }
+
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         // iOS closes a keyboard that holds too much memory; Whisper can be loaded again when needed.
@@ -183,7 +212,7 @@ final class KeyboardViewController: UIInputViewController {
         dropCompositionIfTheAppEndedIt()
         updateShiftForContext()
         updateEnterTitle()
-        refreshSuggestions()
+        scheduleSuggestions()
     }
 
     // MARK: building
@@ -414,12 +443,14 @@ final class KeyboardViewController: UIInputViewController {
             b.accessibilityLabel = shown
             b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
             b.addTarget(self, action: #selector(keyDown(_:)), for: .touchDown)
-            b.addTarget(self, action: #selector(keyReleased(_:)), for: [.touchUpOutside, .touchCancel, .touchDragExit])
+            b.addTarget(self, action: #selector(keyLeft(_:)), for: .touchDragExit)
+            b.addTarget(self, action: #selector(keyEnded(_:)), for: [.touchUpOutside, .touchCancel])
         case .shift:
             let name = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
             b.setImage(UIImage(systemName: name), for: .normal)
             b.accessibilityLabel = "Shift"
             b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
+            b.addTarget(self, action: #selector(otherKeyDown), for: .touchDown)
         case .backspace:
             b.setImage(UIImage(systemName: "delete.left"), for: .normal)
             b.accessibilityLabel = "Delete"
@@ -457,14 +488,35 @@ final class KeyboardViewController: UIInputViewController {
         b.titleLabel?.font = .systemFont(ofSize: 15)
         b.accessibilityLabel = label
         b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
-        b.addTarget(self, action: #selector(feedback), for: .touchDown)
+        b.addTarget(self, action: #selector(otherKeyDown), for: .touchDown)
     }
 
     @objc private func feedback() {
-        if config.keyHaptics && fullAccess { tapFeedback.impactOccurred() }
+        if config.keyHaptics && fullAccess {
+            tapFeedback.impactOccurred()
+            tapFeedback.prepare()
+        }
+    }
+
+    /// Types the letter whose key is still held, because the next key has been touched.
+    private func typeHeldKey(unless sender: KeyButton? = nil) {
+        guard let held = heldKey, held !== sender else { return }
+        heldKey = nil
+        guard !held.typedEarly, case .char(let c) = held.key else { return }
+        held.typedEarly = true
+        typeCharacter(c)
+    }
+
+    /// A key other than a letter was touched.
+    @objc private func otherKeyDown() {
+        typeHeldKey()
+        feedback()
     }
 
     @objc private func keyDown(_ sender: KeyButton) {
+        typeHeldKey(unless: sender)
+        sender.typedEarly = false
+        heldKey = sender
         feedback()
         guard let root = view, let title = sender.title(for: .normal) else { return }
         let key = sender.convert(sender.bounds, to: root)
@@ -477,8 +529,19 @@ final class KeyboardViewController: UIInputViewController {
         root.bringSubviewToFront(preview)
     }
 
-    @objc private func keyReleased(_ sender: KeyButton) {
+    /// The finger slid off the key.
+    @objc private func keyLeft(_ sender: KeyButton) {
+        if heldKey === sender { heldKey = nil }
         preview.isHidden = true
+    }
+
+    /// The finger lifted away from the key, or the touch was taken over by the system.
+    @objc private func keyEnded(_ sender: KeyButton) {
+        if heldKey === sender {
+            heldKey = nil
+            preview.isHidden = true
+        }
+        sender.typedEarly = false
     }
 
     /// Holding the space bar turns it into a cursor control, as on the Apple keyboard.
@@ -529,9 +592,16 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: typing
 
     @objc private func keyTapped(_ sender: KeyButton) {
-        preview.isHidden = true
+        // A newer key may still be held, with its enlarged letter showing.
+        if heldKey == nil || heldKey === sender { preview.isHidden = true }
+        if heldKey === sender { heldKey = nil }
         switch sender.key {
         case .char(let c):
+            if sender.typedEarly {
+                // Already typed when the next key was touched.
+                sender.typedEarly = false
+                return
+            }
             typeCharacter(c)
         case .shift:
             let now = Date()
@@ -552,15 +622,15 @@ final class KeyboardViewController: UIInputViewController {
             commitPinyinRaw()
             page = .numbers
             rebuildKeys()
-            refreshSuggestions()
+            scheduleSuggestions()
         case .symbols:
             page = .symbols
             rebuildKeys()
-            refreshSuggestions()
+            scheduleSuggestions()
         case .letters:
             page = .letters
             rebuildKeys()
-            refreshSuggestions()
+            scheduleSuggestions()
         case .language:
             commitPinyinRaw()
             chinese.toggle()
@@ -568,7 +638,7 @@ final class KeyboardViewController: UIInputViewController {
             if chinese && engine == nil { flash("Chinese typing is not available in this build.") }
             page = .letters
             rebuildKeys()
-            refreshSuggestions()
+            scheduleSuggestions()
         case .space:
             typeSpace()
         case .enter:
@@ -579,7 +649,7 @@ final class KeyboardViewController: UIInputViewController {
                 proxy.insertText("\n")
             }
             updateShiftForContext()
-            refreshSuggestions()
+            scheduleSuggestions()
         default:
             break
         }
@@ -590,7 +660,7 @@ final class KeyboardViewController: UIInputViewController {
         if chinese && page == .letters && isLetter && engine != nil {
             pinyin += c
             showComposition()
-            refreshCandidates()
+            scheduleCandidates()
             return
         }
         commitPinyinRaw()
@@ -607,7 +677,7 @@ final class KeyboardViewController: UIInputViewController {
             page = .letters
             rebuildKeys()
         }
-        refreshSuggestions()
+        scheduleSuggestions()
     }
 
     // MARK: English suggestions and auto-correction
@@ -671,26 +741,78 @@ final class KeyboardViewController: UIInputViewController {
         return false
     }
 
+    /// Works the suggestions out now. Used where the wait does not matter;
+    /// while typing, `scheduleSuggestions` keeps this off the key press.
     private func refreshSuggestions() {
+        suggestionWork?.cancel()
+        suggestionTicket += 1
         var next: [EnglishHelper.Suggestion] = []
+        var forWord = ""
         if typingHelpOn && page == .letters {
             let before = proxy.documentContextBeforeInput ?? ""
             let word = EnglishHelper.currentWord(in: before)
             if !word.isEmpty {
                 let lead = String(before.dropLast(word.count))
+                forWord = word
                 next = english.suggestions(for: word, startsSentence: EnglishHelper.startsSentence(after: lead),
                                            correct: config.autocorrect && word != leaveAlone)
             }
         }
+        showSuggestions(next, for: forWord)
+    }
+
+    private func showSuggestions(_ next: [EnglishHelper.Suggestion], for word: String) {
+        suggestionsWord = word
         if next != suggestions {
             suggestions = next
             refreshCandidates()
         }
     }
 
+    /// Suggestions a moment after the last key: nothing is looked up while
+    /// keys are still arriving, and the dictionary is read off the main thread.
+    private func scheduleSuggestions() {
+        guard deferTypingHelp else {
+            refreshSuggestions()
+            return
+        }
+        suggestionWork?.cancel()
+        suggestionTicket += 1
+        let ticket = suggestionTicket
+        let work = DispatchWorkItem { [weak self] in self?.suggestInBackground(ticket) }
+        suggestionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
+    }
+
+    private func suggestInBackground(_ ticket: Int) {
+        guard ticket == suggestionTicket else { return }
+        guard typingHelpOn && page == .letters else {
+            showSuggestions([], for: "")
+            return
+        }
+        let before = proxy.documentContextBeforeInput ?? ""
+        let word = EnglishHelper.currentWord(in: before)
+        if word.isEmpty {
+            showSuggestions([], for: "")
+            return
+        }
+        let lead = String(before.dropLast(word.count))
+        english.suggestions(for: word, startsSentence: EnglishHelper.startsSentence(after: lead),
+                            correct: config.autocorrect && word != leaveAlone) { [weak self] found in
+            guard let self = self, ticket == self.suggestionTicket else { return }
+            self.showSuggestions(found, for: word)
+        }
+    }
+
     private func choose(_ suggestion: EnglishHelper.Suggestion) {
         let before = proxy.documentContextBeforeInput ?? ""
         let word = EnglishHelper.currentWord(in: before)
+        // The bar can be a moment behind the typing. A suggestion made for
+        // an earlier word must not replace the one being typed now.
+        if word.isEmpty || !word.lowercased().hasPrefix(suggestionsWord.lowercased()) {
+            refreshSuggestions()
+            return
+        }
         if suggestion.asTyped {
             // "Keep it as I typed it": remember the word so it is never corrected again.
             english.keep(word)
@@ -708,6 +830,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func typeSpace() {
         if !pinyin.isEmpty {
+            if candidatesFor != pinyin { refreshCandidates() }
             if let first = candidates.first {
                 choose(first)
             } else {
@@ -731,10 +854,11 @@ final class KeyboardViewController: UIInputViewController {
             rebuildKeys()
         }
         updateShiftForContext()
-        refreshSuggestions()
+        scheduleSuggestions()
     }
 
     @objc private func deleteDown() {
+        typeHeldKey()
         feedback()
         deleteOnce()
         deleteTimer?.invalidate()
@@ -782,14 +906,14 @@ final class KeyboardViewController: UIInputViewController {
         deleteTimer?.invalidate()
         deleteTimer = nil
         updateShiftForContext()
-        refreshSuggestions()
+        scheduleSuggestions()
     }
 
     private func deleteOnce() {
         if !pinyin.isEmpty {
             pinyin.removeLast()
             showComposition()
-            refreshCandidates()
+            scheduleCandidates()
         } else if !undoCorrection() {
             proxy.deleteBackward()
         }
@@ -819,8 +943,36 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: pinyin
 
+    /// Word choices a moment after the last pinyin letter, so a burst of
+    /// letters is looked up once, not once per letter.
+    private func scheduleCandidates() {
+        guard deferTypingHelp else {
+            refreshCandidates()
+            return
+        }
+        candidateWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refreshCandidates() }
+        candidateWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+    }
+
+    private func addCandidateButtons(_ range: Range<Int>) {
+        for i in range where candidates.indices.contains(i) {
+            let b = UIButton(type: .system)
+            b.setTitle(candidates[i].word, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 20)
+            b.setTitleColor(.label, for: .normal)
+            b.tag = i
+            b.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+            candidateStack.addArrangedSubview(b)
+        }
+    }
+
     private func refreshCandidates() {
+        candidateWork?.cancel()
+        moreCandidatesWork?.cancel()
         candidates = pinyin.isEmpty ? [] : (engine?.candidates(for: pinyin) ?? [])
+        candidatesFor = pinyin
         for v in candidateStack.arrangedSubviews {
             candidateStack.removeArrangedSubview(v)
             v.removeFromSuperview()
@@ -839,14 +991,17 @@ final class KeyboardViewController: UIInputViewController {
             lastButton.isHidden = true
         }
         if composing {
-            for (i, c) in candidates.enumerated() {
-                let b = UIButton(type: .system)
-                b.setTitle(c.word, for: .normal)
-                b.titleLabel?.font = .systemFont(ofSize: 20)
-                b.setTitleColor(.label, for: .normal)
-                b.tag = i
-                b.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
-                candidateStack.addArrangedSubview(b)
+            // The first screenful now; the rest once the typing pauses.
+            let first = deferTypingHelp ? min(candidates.count, 10) : candidates.count
+            addCandidateButtons(0..<first)
+            if first < candidates.count {
+                let letters = pinyin
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.candidatesFor == letters, self.pinyin == letters else { return }
+                    self.addCandidateButtons(first..<self.candidates.count)
+                }
+                moreCandidatesWork = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
             }
         } else if suggesting {
             for (i, s) in suggestions.enumerated() {
@@ -865,7 +1020,13 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func candidateTapped(_ sender: UIButton) {
+        typeHeldKey()
         feedback()
+        if !pinyin.isEmpty && candidatesFor != pinyin {
+            // The bar was a moment behind the letters: show the right choices, and let the user tap again.
+            refreshCandidates()
+            return
+        }
         if pinyin.isEmpty {
             guard suggestions.indices.contains(sender.tag) else { return }
             choose(suggestions[sender.tag])
@@ -952,6 +1113,7 @@ final class KeyboardViewController: UIInputViewController {
     /// Hold to talk: the recording starts as the finger lands, so a held key
     /// can be let go to stop. A quick tap leaves it listening until the next tap.
     @objc private func micDown() {
+        typeHeldKey()
         startedByPress = false
         micDownAt = Date()
         let config = Bridge.readConfig()

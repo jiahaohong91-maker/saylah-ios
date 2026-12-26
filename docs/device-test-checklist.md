@@ -28,7 +28,9 @@ iPhone, and note what happened for any that fail.
 - [ ] SayLah appears under Settings > SayLah > Keyboards
 - [ ] Typing letters, numbers, symbols, shift, caps lock and delete works
 - [ ] Each key shows a bubble and gives a light vibration (needs Full Access)
-- [ ] Typing fast with two thumbs does not drop letters
+- [ ] Typing fast with two thumbs does not drop letters, and they come out in the order typed (try "the", "and", "you" as fast as you can, ten times)
+- [ ] Letters appear as fast as on the Apple keyboard, in English and in pinyin. The suggestions may trail the typing by a moment; the letters must not
+- [ ] The keys at the left and right edges (q, a, p, l) respond as quickly as the middle ones
 - [ ] Typing "recieve" then space gives "receive"; delete straight after puts "recieve" back
 - [ ] "lah", "paiseh", and a name from My words are left alone
 - [ ] Suggestions appear above the keys while typing a word, and tapping one inserts it

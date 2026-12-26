@@ -82,6 +82,8 @@ enum KeyLayouts {
 /// proportional layout.
 final class KeyButton: UIButton {
     let key: Key
+    /// This press was already typed, because another key was touched before the finger lifted.
+    var typedEarly = false
 
     init(key: Key) {
         self.key = key
@@ -107,6 +109,12 @@ final class KeyButton: UIButton {
 
     override var intrinsicContentSize: CGSize {
         CGSize(width: key.weight * 30, height: 42)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Telling the system the shadow's shape saves it working the shape out on every redraw.
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
     }
 
     private static let normalColor = UIColor { trait in
