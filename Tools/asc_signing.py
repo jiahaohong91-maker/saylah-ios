@@ -160,6 +160,7 @@ def main():
 
     # 2. Remove what the previous run left behind.
     removed_profiles = removed_certs = 0
+    old_certs = []  # the app's and the keyboard's profiles share one certificate
     for profile in asc.all("/profiles?limit=200"):
         if not profile["attributes"]["name"].startswith(MARK):
             continue
@@ -167,8 +168,15 @@ def main():
         asc.call("DELETE", f"/profiles/{profile['id']}", ok_missing=True)
         removed_profiles += 1
         for c in certs.get("data", []):
-            if asc.call("DELETE", f"/certificates/{c['id']}", ok_missing=True) is not None:
+            if c["id"] not in old_certs:
+                old_certs.append(c["id"])
+    for cert in old_certs:
+        try:
+            if asc.call("DELETE", f"/certificates/{cert}", ok_missing=True) is not None:
                 removed_certs += 1
+        except RuntimeError as e:
+            if "(409)" not in str(e):  # 409: already revoked, which is what we wanted
+                raise
     print(f"removed from earlier runs: {removed_profiles} profiles, {removed_certs} certificates")
 
     # 3. A new certificate. The private key is made here and stays here.
