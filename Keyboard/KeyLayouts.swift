@@ -111,6 +111,12 @@ final class KeyButton: UIButton {
         CGSize(width: key.weight * 30, height: 42)
     }
 
+    /// A touch that `KeyArea` gave to this key from the gap beside it still
+    /// counts as on the key when the finger lifts.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -12, dy: -14).contains(point)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         // Telling the system the shadow's shape saves it working the shape out on every redraw.
@@ -137,5 +143,42 @@ final class KeyButton: UIButton {
         didSet {
             backgroundColor = isHighlighted ? UIColor.systemGray2 : baseColor
         }
+    }
+}
+
+/// The rows of keys. On the Apple keyboard there are no dead spots: a tap in
+/// the gap between two keys, or at the very edge of the screen, types the
+/// nearest key. Without this, such taps would land on nothing and the letter
+/// would be lost.
+final class KeyArea: UIStackView {
+    /// How far beyond the rows a touch still belongs to the keys: out to the
+    /// screen's edges at the sides and bottom, but not up into the bar above.
+    private static let reach = UIEdgeInsets(top: -2, left: -10, bottom: -10, right: -10)
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.inset(by: KeyArea.reach).contains(point)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+        return nearestKey(to: point)
+    }
+
+    func nearestKey(to point: CGPoint) -> KeyButton? {
+        var best: KeyButton?
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for case let row as UIStackView in arrangedSubviews {
+            for case let key as KeyButton in row.arrangedSubviews where !key.isHidden {
+                let frame = key.convert(key.bounds, to: self)
+                let dx = max(frame.minX - point.x, 0, point.x - frame.maxX)
+                let dy = max(frame.minY - point.y, 0, point.y - frame.maxY)
+                let distance = dx * dx + dy * dy
+                if distance < bestDistance {
+                    bestDistance = distance
+                    best = key
+                }
+            }
+        }
+        return best
     }
 }

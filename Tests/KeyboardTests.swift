@@ -283,6 +283,46 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertEqual(rig.field.marked, "ni")
     }
 
+    /// A tap between two keys, or at the very edge of the screen, types the nearest key.
+    func testNoDeadSpotsBetweenKeys() {
+        for width in [CGFloat(375), 393, 440] {
+            let rig = KeyboardRig(width: width)
+            defer { rig.close() }
+            rig.layout()
+            let area = rig.keyboard.rowsStack
+            func key(at point: CGPoint) -> Key? { (area.hitTest(point, with: nil) as? KeyButton)?.key }
+            func frame(_ letter: String) -> CGRect {
+                guard let button = rig.keys.first(where: { $0.key == .char(letter) }) else { return .zero }
+                return button.convert(button.bounds, to: area)
+            }
+            let p = frame("p"), o = frame("o"), a = frame("a"), l = frame("l"), q = frame("q")
+            XCTAssertEqual(key(at: CGPoint(x: p.midX, y: p.midY)), .char("p"), "on the key, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: p.minX - 1, y: p.midY)), .char("p"), "in the gap, nearer p, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: o.maxX + 1, y: o.midY)), .char("o"), "in the gap, nearer o, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: area.bounds.maxX + 2, y: p.midY)), .char("p"), "at the right edge of the screen, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: -2, y: q.midY)), .char("q"), "at the left edge of the screen, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: p.midX, y: p.maxY + 2)), .char("p"), "just below p, between the rows, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: l.midX, y: l.minY - 2)), .char("l"), "just above l, between the rows, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: 1, y: a.midY)), .char("a"), "the space beside a belongs to a, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: area.bounds.maxX - 1, y: l.midY)), .char("l"), "the space beside l belongs to l, width \(width)")
+            XCTAssertEqual(key(at: CGPoint(x: area.bounds.midX, y: area.bounds.maxY + 3)), .space, "below the space bar, width \(width)")
+            var dead = 0
+            for x in stride(from: CGFloat(0), through: area.bounds.width, by: 3) {
+                for y in stride(from: CGFloat(0), through: area.bounds.height, by: 3) where key(at: CGPoint(x: x, y: y)) == nil {
+                    dead += 1
+                }
+            }
+            XCTAssertEqual(dead, 0, "every spot in the key area types something, width \(width)")
+            XCTAssertNil(area.hitTest(CGPoint(x: area.bounds.midX, y: -20), with: nil), "the bar above the keys keeps its own touches")
+        }
+
+        // While live text covers the keys, they take no touches.
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.keyboard.rowsStack.isUserInteractionEnabled = false
+        XCTAssertNil(rig.keyboard.rowsStack.hitTest(CGPoint(x: 100, y: 30), with: nil))
+    }
+
     /// As on a real iPhone: suggestions and word choices are worked out a
     /// moment after the key, never during it.
     func testTypingDoesNotWaitForSuggestions() async {

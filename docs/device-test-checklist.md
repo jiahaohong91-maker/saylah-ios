@@ -31,6 +31,7 @@ iPhone, and note what happened for any that fail.
 - [ ] Typing fast with two thumbs does not drop letters, and they come out in the order typed (try "the", "and", "you" as fast as you can, ten times)
 - [ ] Letters appear as fast as on the Apple keyboard, in English and in pinyin. The suggestions may trail the typing by a moment; the letters must not
 - [ ] The keys at the left and right edges (q, a, p, l) respond as quickly as the middle ones
+- [ ] No tap is lost: tapping between two keys, between two rows, or at the very edge of the screen beside q, p, a and l still types the nearest letter
 - [ ] Typing "recieve" then space gives "receive"; delete straight after puts "recieve" back
 - [ ] "lah", "paiseh", and a name from My words are left alone
 - [ ] Suggestions appear above the keys while typing a word, and tapping one inserts it

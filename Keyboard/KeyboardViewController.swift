@@ -115,7 +115,7 @@ final class KeyboardViewController: UIInputViewController {
     private var markedShown = ""
     /// The text field reported those letters back, so a later mismatch means the app ended the composition.
     private var markedConfirmed = false
-    let rowsStack = UIStackView()
+    let rowsStack = KeyArea()
     /// Covers the keys while listening, showing the words as they are heard.
     let livePanel = UIView()
     let liveLabel = UILabel()
