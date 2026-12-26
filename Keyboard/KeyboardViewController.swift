@@ -178,15 +178,28 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // iOS holds back touches near the screen edges while it decides whether
-        // they begin a system swipe, which makes the outer keys feel late.
-        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+        releaseEdgeTouches()
         // Load the dictionaries now, not on the first key.
         if config.keyHaptics && fullAccess { tapFeedback.prepare() }
         english.warmUp()
         if chinese {
             DispatchQueue.main.async { [weak self] in _ = self?.engine }
         }
+    }
+
+    /// iOS holds back touches near the screen edges while it decides whether
+    /// they begin a system swipe, which makes the outer keys (q, a, p, l and
+    /// the bottom row) feel late. Tell it to pass them on at once.
+    private func releaseEdgeTouches() {
+        view.window?.gestureRecognizers?.forEach { recognizer in
+            if recognizer.delaysTouchesBegan { recognizer.delaysTouchesBegan = false }
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // The keyboard's window can arrive after it first appears, so do this here as well.
+        releaseEdgeTouches()
     }
 
     override func didReceiveMemoryWarning() {
