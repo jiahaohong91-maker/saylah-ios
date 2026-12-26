@@ -95,7 +95,10 @@ final class KeyboardViewController: UIInputViewController {
     let micButton = UIButton(type: .system)
     private let candidateScroll = UIScrollView()
     let candidateStack = UIStackView()
-    let composingLabel = UILabel()
+    /// The pinyin letters as last shown inside the text itself (see `showComposition`).
+    private var markedShown = ""
+    /// The text field reported those letters back, so a later mismatch means the app ended the composition.
+    private var markedConfirmed = false
     let rowsStack = UIStackView()
     /// Covers the keys while listening, showing the words as they are heard.
     let livePanel = UIView()
@@ -165,6 +168,8 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // Half-typed pinyin stays in the text as plain letters.
+        commitPinyinRaw()
         stopPolling()
         deleteTimer?.invalidate()
         deleteTimer = nil
@@ -175,6 +180,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        dropCompositionIfTheAppEndedIt()
         updateShiftForContext()
         updateEnterTitle()
         refreshSuggestions()
@@ -244,11 +250,6 @@ final class KeyboardViewController: UIInputViewController {
         micButton.widthAnchor.constraint(equalToConstant: 64).isActive = true
         micButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
-        composingLabel.font = .systemFont(ofSize: 15, weight: .medium)
-        composingLabel.textColor = .label
-        composingLabel.setContentHuggingPriority(.required, for: .horizontal)
-        composingLabel.isHidden = true
-
         candidateStack.axis = .horizontal
         candidateStack.spacing = 14
         candidateStack.alignment = .center
@@ -265,7 +266,7 @@ final class KeyboardViewController: UIInputViewController {
             candidateStack.heightAnchor.constraint(equalTo: candidateScroll.frameLayoutGuide.heightAnchor)
         ])
 
-        for v in [styleButton, composingLabel, candidateScroll, statusLabel, meter, lastButton, undoButton, cancelButton, micButton] as [UIView] {
+        for v in [styleButton, candidateScroll, statusLabel, meter, lastButton, undoButton, cancelButton, micButton] as [UIView] {
             topBar.addArrangedSubview(v)
         }
         NSLayoutConstraint.activate([
@@ -588,6 +589,7 @@ final class KeyboardViewController: UIInputViewController {
         let isLetter = c.count == 1 && (c >= "a" && c <= "z")
         if chinese && page == .letters && isLetter && engine != nil {
             pinyin += c
+            showComposition()
             refreshCandidates()
             return
         }
@@ -754,6 +756,7 @@ final class KeyboardViewController: UIInputViewController {
     private func deleteWord() {
         if !pinyin.isEmpty {
             pinyin = ""
+            showComposition()
             refreshCandidates()
             return
         }
@@ -785,6 +788,7 @@ final class KeyboardViewController: UIInputViewController {
     private func deleteOnce() {
         if !pinyin.isEmpty {
             pinyin.removeLast()
+            showComposition()
             refreshCandidates()
         } else if !undoCorrection() {
             proxy.deleteBackward()
@@ -825,8 +829,6 @@ final class KeyboardViewController: UIInputViewController {
         // While dictating, the status line matters more than word suggestions.
         let suggesting = !composing && !suggestions.isEmpty && !dictationActive
         let showing = composing || suggesting
-        composingLabel.text = pinyin
-        composingLabel.isHidden = !composing
         candidateScroll.isHidden = !showing
         statusLabel.isHidden = showing
         styleButton.isHidden = showing
@@ -873,22 +875,58 @@ final class KeyboardViewController: UIInputViewController {
         choose(candidates[sender.tag])
     }
 
+    /// Shows the pinyin letters inside the text itself, marked as unfinished,
+    /// the way the Apple keyboard does. The word bar is then free for the
+    /// choices, starting from its left edge.
+    private func showComposition() {
+        if pinyin.isEmpty {
+            if !markedShown.isEmpty {
+                proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+                proxy.unmarkText()
+            }
+            markedShown = ""
+            markedConfirmed = false
+            return
+        }
+        proxy.setMarkedText(pinyin, selectedRange: NSRange(location: pinyin.utf16.count, length: 0))
+        markedShown = pinyin
+        markedConfirmed = (proxy.documentContextBeforeInput ?? "").hasSuffix(pinyin)
+    }
+
+    /// The app can end a composition by itself: the cursor was moved, or the
+    /// field was cleared. The letters are then ordinary text (or gone), so
+    /// stop offering words for them.
+    private func dropCompositionIfTheAppEndedIt() {
+        guard !pinyin.isEmpty, markedConfirmed else { return }
+        if (proxy.documentContextBeforeInput ?? "").hasSuffix(markedShown) { return }
+        pinyin = ""
+        markedShown = ""
+        markedConfirmed = false
+        refreshCandidates()
+    }
+
     private func choose(_ c: PinyinEngine.Candidate) {
+        // Typing the word replaces the marked letters.
         proxy.insertText(c.word)
+        markedShown = ""
         // Remember single words the user picks; a whole-sentence guess teaches nothing.
         if c.word.count <= 4, let engine = engine {
             engine.learn(String(pinyin.prefix(c.consumed)), c.word)
             defaults.set(engine.learned, forKey: "pinyinLearned")
         }
         pinyin = String(pinyin.dropFirst(min(c.consumed, pinyin.count)))
+        showComposition()
         refreshCandidates()
     }
 
     /// Types the letters as they are (for English words while in Chinese mode).
     private func commitPinyinRaw() {
         if pinyin.isEmpty { return }
+        // Replaces the marked letters with the same letters as ordinary text.
         proxy.insertText(pinyin)
         pinyin = ""
+        markedShown = ""
+        markedConfirmed = false
         refreshCandidates()
     }
 

@@ -57,16 +57,18 @@ final class KeyboardTypingTests: XCTestCase {
         defer { rig.close() }
         rig.tap(.language)
         rig.type("nihao")
-        XCTAssertEqual(rig.field.text, "", "letters wait until a word is chosen")
-        XCTAssertEqual(rig.keyboard.composingLabel.text, "nihao")
-        XCTAssertEqual(rig.candidates.first, "你好")
+        XCTAssertEqual(rig.field.marked, "nihao", "the letters show inside the text, marked as unfinished, as on the Apple keyboard")
+        XCTAssertEqual(rig.field.text, "nihao")
+        XCTAssertEqual(rig.candidates.first, "你好", "the choices start at the left edge of the bar, with no pinyin in front")
         rig.tap(.space)
-        XCTAssertEqual(rig.field.text, "你好", "space takes the first choice")
+        XCTAssertEqual(rig.field.text, "你好", "space takes the first choice, which replaces the letters")
+        XCTAssertEqual(rig.field.marked, "")
 
         rig.type("womenxiawu")
         XCTAssertEqual(rig.candidates.first, "我们下午", "the first choice writes out the whole run of letters")
         rig.tapCandidate("我们")
-        XCTAssertEqual(rig.keyboard.composingLabel.text, "xiawu", "after picking one word, the rest waits for the next choice")
+        XCTAssertEqual(rig.field.marked, "xiawu", "after picking one word, the rest waits for the next choice")
+        XCTAssertEqual(rig.field.text, "你好我们xiawu")
         rig.tap(.space)
         XCTAssertEqual(rig.field.text, "你好我们下午")
 
@@ -84,8 +86,10 @@ final class KeyboardTypingTests: XCTestCase {
 
         rig.type("ni")
         rig.tap(.backspace)
-        XCTAssertEqual(rig.keyboard.composingLabel.text, "n", "delete removes a waiting letter first")
+        XCTAssertEqual(rig.field.marked, "n", "delete removes a waiting letter first")
         rig.tap(.backspace)
+        XCTAssertEqual(rig.field.text, "你好我们下午宝贝ok", "deleting the last waiting letter leaves nothing behind")
+        XCTAssertEqual(rig.field.marked, "")
         rig.tap(.backspace)
         XCTAssertEqual(rig.field.text, "你好我们下午宝贝o")
 
@@ -97,6 +101,29 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertTrue(rig.has(.char("q")))
         rig.type("x")
         XCTAssertEqual(rig.field.text, "你好我们下午宝贝o。x", "back in English, letters type straight away")
+    }
+
+    func testChineseLettersWhenTheAppEndsTheWord() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.tap(.language)
+        rig.type("ni")
+        XCTAssertFalse(rig.candidates.isEmpty)
+        // The user taps elsewhere in the text: the app keeps "ni" as plain letters.
+        rig.field.endCompositionAsTheAppWould(thenAdd: " and more")
+        rig.keyboard.textDidChange(nil)
+        XCTAssertTrue(rig.candidates.isEmpty, "no words are offered for letters the app has already kept")
+        rig.type("hao")
+        XCTAssertEqual(rig.field.text, "ni and morehao", "the next word starts afresh at the cursor")
+        XCTAssertEqual(rig.field.marked, "hao")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "ni and more好")
+
+        // Switching to English, or the keyboard going away, keeps half-typed letters as typed.
+        rig.type("wo")
+        rig.tap(.language)
+        XCTAssertEqual(rig.field.text, "ni and more好wo")
+        XCTAssertEqual(rig.field.marked, "")
     }
 
     func testChineseDictionary() throws {

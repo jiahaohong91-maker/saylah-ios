@@ -4,6 +4,8 @@ import XCTest
 /// Stands in for the text field the keyboard types into.
 final class FakeTextField: NSObject, UITextDocumentProxy {
     var text = ""
+    /// The end of `text` that is still being composed (pinyin letters waiting for a word).
+    private(set) var marked = ""
     var returnKeyType: UIReturnKeyType = .default
     var autocapitalizationType: UITextAutocapitalizationType = .sentences
     var autocorrectionType: UITextAutocorrectionType = .default
@@ -16,11 +18,32 @@ final class FakeTextField: NSObject, UITextDocumentProxy {
     var documentInputMode: UITextInputMode? { nil }
     var hasText: Bool { !text.isEmpty }
 
-    func insertText(_ text: String) { self.text += text }
-    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+    // Like a real text field: typing replaces the marked letters.
+    func insertText(_ text: String) {
+        dropMarked()
+        self.text += text
+    }
+    func deleteBackward() {
+        marked = ""
+        if !text.isEmpty { text.removeLast() }
+    }
     func adjustTextPosition(byCharacterOffset offset: Int) {}
-    func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
-    func unmarkText() {}
+    func setMarkedText(_ markedText: String, selectedRange: NSRange) {
+        dropMarked()
+        text += markedText
+        marked = markedText
+    }
+    func unmarkText() { marked = "" }
+    private func dropMarked() {
+        if !marked.isEmpty, text.hasSuffix(marked) { text.removeLast(marked.count) }
+        marked = ""
+    }
+    /// What the app does when the user taps somewhere else mid-word: the
+    /// letters stay as ordinary text and the cursor (the end, here) moves on.
+    func endCompositionAsTheAppWould(thenAdd more: String = "") {
+        marked = ""
+        text += more
+    }
 }
 
 /// The real keyboard, loaded outside the system keyboard so a test can press

@@ -36,7 +36,9 @@ iPhone, and note what happened for any that fail.
 - [ ] Holding delete speeds up
 - [ ] A text replacement from iPhone Settings > General > Keyboard works
 - [ ] In a password field iOS shows its own keyboard instead (expected)
-- [ ] 中 switches to pinyin; typing "nihao" offers 你好; space picks the first choice
+- [ ] 中 switches to pinyin; typing "nihao" shows the letters inside the text (underlined or highlighted, as on the Apple keyboard) and offers 你好 from the left edge of the bar; space picks the first choice and the letters turn into the word
+- [ ] The same in WhatsApp, Notes, Safari's address bar and a web page's text box: in each, the letters appear while typing and nothing is left behind or doubled after choosing a word
+- [ ] Type "ni", tap somewhere else in the text, then type "hao": the first letters stay as "ni" and the new word starts at the cursor
 - [ ] Typing "jintiantianqihenhao" offers 今天天气很好 as the first choice
 - [ ] Without Full Access, typing still works and the mic explains what to turn on
 - [ ] With Full Access, the mic starts listening right in the keyboard, without leaving WhatsApp
