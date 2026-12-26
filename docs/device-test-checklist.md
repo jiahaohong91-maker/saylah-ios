@@ -32,6 +32,7 @@ iPhone, and note what happened for any that fail.
 - [ ] Letters appear as fast as on the Apple keyboard, in English and in pinyin. The suggestions may trail the typing by a moment; the letters must not
 - [ ] The keys at the left and right edges (q, a, p, l) respond as quickly as the middle ones
 - [ ] After a minute of typing, SayLah > Settings > Keyboard speed shows the keys typed, and "Usual" times of a few milliseconds. Send a screenshot if typing feels slow
+- [ ] Touch o, slide to p and lift: p is typed, and the enlarged letter follows the finger
 - [ ] No tap is lost: tapping between two keys, between two rows, or at the very edge of the screen beside q, p, a and l still types the nearest letter
 - [ ] Typing "recieve" then space gives "receive"; delete straight after puts "recieve" back
 - [ ] "lah", "paiseh", and a name from My words are left alone

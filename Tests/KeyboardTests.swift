@@ -290,7 +290,12 @@ final class KeyboardTypingTests: XCTestCase {
             defer { rig.close() }
             rig.layout()
             let area = rig.keyboard.rowsStack
-            func key(at point: CGPoint) -> Key? { (area.hitTest(point, with: nil) as? KeyButton)?.key }
+            // Letters are handled by the area itself; the other keys by their own buttons.
+            func key(at point: CGPoint) -> Key? {
+                let hit = area.hitTest(point, with: nil)
+                if hit === area { return area.nearestKey(to: point)?.key }
+                return (hit as? KeyButton)?.key
+            }
             func frame(_ letter: String) -> CGRect {
                 guard let button = rig.keys.first(where: { $0.key == .char(letter) }) else { return .zero }
                 return button.convert(button.bounds, to: area)
@@ -321,6 +326,77 @@ final class KeyboardTypingTests: XCTestCase {
         defer { rig.close() }
         rig.keyboard.rowsStack.isUserInteractionEnabled = false
         XCTAssertNil(rig.keyboard.rowsStack.hitTest(CGPoint(x: 100, y: 30), with: nil))
+    }
+
+    /// What fingers do on the letters: land between keys, slide, wobble, and get taken away by iOS.
+    func testLetterTouches() throws {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.field.autocapitalizationType = .none
+        rig.field.autocorrectionType = .no
+        rig.keyboard.textDidChange(nil)
+        rig.layout()
+        let area = rig.keyboard.rowsStack
+        func frame(_ letter: String) -> CGRect {
+            guard let button = rig.keys.first(where: { $0.key == .char(letter) }) else { return .zero }
+            return button.convert(button.bounds, to: area)
+        }
+        let o = frame("o"), p = frame("p"), l = frame("l")
+        let onP = CGPoint(x: p.midX, y: p.midY), onO = CGPoint(x: o.midX, y: o.midY), onL = CGPoint(x: l.midX, y: l.midY)
+
+        XCTAssertTrue(area.hitTest(onP, with: nil) === area, "touches on letters come to the key area itself")
+        XCTAssertEqual((area.hitTest(rig.middle(.space), with: nil) as? KeyButton)?.key, .space, "other keys get their own touches")
+        XCTAssertTrue(area.isMultipleTouchEnabled, "two thumbs at once")
+
+        // At the very edge of the screen beside p.
+        let edge = CGPoint(x: p.maxX + 2, y: p.midY)
+        area.began(1, at: edge, time: 0)
+        XCTAssertEqual(rig.field.text, "", "nothing is typed until the finger lifts")
+        area.ended(1, at: edge)
+        XCTAssertEqual(rig.field.text, "p")
+
+        // Sliding clearly onto another key types the key the finger ends on.
+        area.began(2, at: onO, time: 1)
+        area.moved(2, to: onP)
+        area.ended(2, at: onP)
+        XCTAssertEqual(rig.field.text, "pp")
+
+        // A small wobble across the border keeps the key first touched.
+        area.began(3, at: CGPoint(x: o.maxX - 2, y: o.midY), time: 2)
+        area.ended(3, at: CGPoint(x: o.maxX + 4, y: o.midY))
+        XCTAssertEqual(rig.field.text, "ppo")
+
+        // A quick tap that iOS takes away is typed all the same.
+        area.began(4, at: onL, time: 10)
+        area.cancelled(4, at: onL, time: 10.1)
+        XCTAssertEqual(rig.field.text, "ppol")
+
+        // A long press or a drag that iOS takes away is not.
+        area.began(5, at: onL, time: 20)
+        area.cancelled(5, at: onL, time: 21)
+        area.began(6, at: onL, time: 30)
+        area.cancelled(6, at: CGPoint(x: l.midX + 40, y: l.midY), time: 30.1)
+        XCTAssertEqual(rig.field.text, "ppol")
+
+        // A finger lifting that the area never saw land does nothing.
+        area.ended(99, at: onP)
+        XCTAssertEqual(rig.field.text, "ppol")
+
+        // Touching another kind of key types the letter still held, once.
+        area.began(7, at: onP, time: 40)
+        rig.press(.numbers)
+        XCTAssertEqual(rig.field.text, "ppolp")
+        rig.lift(.numbers)
+        area.ended(7, at: onP)
+        XCTAssertEqual(rig.field.text, "ppolp", "lifting the first finger afterwards types nothing more")
+        XCTAssertTrue(rig.has(.char("1")), "and the other key still did its job")
+
+        rig.keyboard.saveTypingTimes()
+        let counted = try XCTUnwrap(Bridge.readTyping())
+        XCTAssertEqual(counted.betweenKeys, 1)
+        XCTAssertEqual(counted.slid, 1)
+        XCTAssertEqual(counted.takenAway, 3)
+        XCTAssertEqual(counted.rescued, 1)
     }
 
     /// The keyboard counts and times its key presses for the app's Keyboard speed screen.

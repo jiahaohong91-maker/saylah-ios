@@ -197,6 +197,11 @@ enum Bridge {
         var timed = 0
         /// Taps that landed in a gap between keys and typed the nearest key.
         var betweenKeys = 0
+        /// Fingers that slid from one letter to another before lifting.
+        var slid = 0
+        /// Touches iOS took away from the keyboard, and how many of them were typed all the same.
+        var takenAway = 0
+        var rescued = 0
         /// Milliseconds from the finger touching the glass to the keyboard being told.
         var reachTotal = 0.0
         var reachWorst = 0.0
@@ -224,6 +229,9 @@ enum Bridge {
             keys = (try? c.decodeIfPresent(Int.self, forKey: .keys)) ?? 0
             timed = (try? c.decodeIfPresent(Int.self, forKey: .timed)) ?? 0
             betweenKeys = (try? c.decodeIfPresent(Int.self, forKey: .betweenKeys)) ?? 0
+            slid = (try? c.decodeIfPresent(Int.self, forKey: .slid)) ?? 0
+            takenAway = (try? c.decodeIfPresent(Int.self, forKey: .takenAway)) ?? 0
+            rescued = (try? c.decodeIfPresent(Int.self, forKey: .rescued)) ?? 0
             reachTotal = (try? c.decodeIfPresent(Double.self, forKey: .reachTotal)) ?? 0
             reachWorst = (try? c.decodeIfPresent(Double.self, forKey: .reachWorst)) ?? 0
             reachSlow = (try? c.decodeIfPresent(Int.self, forKey: .reachSlow)) ?? 0

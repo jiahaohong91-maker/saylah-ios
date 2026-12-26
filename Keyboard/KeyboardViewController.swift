@@ -38,10 +38,6 @@ final class KeyboardViewController: UIInputViewController {
     private var moreCandidatesWork: DispatchWorkItem?
     /// The letters `candidates` was worked out for.
     private var candidatesFor = ""
-    /// A letter key still under a finger. Touching another key types it at
-    /// once, as on the Apple keyboard, so fast two-thumb typing comes out in
-    /// the order the keys were touched.
-    private weak var heldKey: KeyButton?
     /// How quickly the keys respond, for the app's Keyboard speed screen.
     private var typing = Bridge.Typing()
     private var typingUnsaved = false
@@ -362,6 +358,14 @@ final class KeyboardViewController: UIInputViewController {
         rowsStack.distribution = .fillEqually
         rowsStack.spacing = 10
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
+        // Two thumbs: the letters need every finger, not only the first.
+        rowsStack.isMultipleTouchEnabled = true
+        rowsStack.onPress = { [weak self] key, landed in self?.letterPressed(key, landed: landed) }
+        rowsStack.onType = { [weak self] key in
+            if case .char(let c) = key.key { self?.typeCharacter(c) }
+        }
+        rowsStack.onIdle = { [weak self] in self?.preview.isHidden = true }
+        rowsStack.onNote = { [weak self] note in self?.count(note) }
         root.addSubview(rowsStack)
         NSLayoutConstraint.activate([
             rowsStack.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 4),
@@ -426,6 +430,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func rebuildKeys() {
+        rowsStack.forgetPresses()
         preview.isHidden = true
         for v in rowsStack.arrangedSubviews {
             rowsStack.removeArrangedSubview(v)
@@ -469,10 +474,9 @@ final class KeyboardViewController: UIInputViewController {
             let shown = (page == .letters && (shifted || capsLock) && !chinese) ? c.uppercased() : c
             b.setTitle(shown, for: .normal)
             b.accessibilityLabel = shown
+            // Fingers on letters are handled by `KeyArea`, never by the button.
+            // This is for VoiceOver and the tests, which press a key directly.
             b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
-            b.addTarget(self, action: #selector(keyDown(_:event:)), for: .touchDown)
-            b.addTarget(self, action: #selector(keyLeft(_:)), for: .touchDragExit)
-            b.addTarget(self, action: #selector(keyEnded(_:)), for: [.touchUpOutside, .touchCancel])
         case .shift:
             let name = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
             b.setImage(UIImage(systemName: name), for: .normal)
@@ -526,27 +530,15 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Types the letter whose key is still held, because the next key has been touched.
-    private func typeHeldKey(unless sender: KeyButton? = nil) {
-        guard let held = heldKey, held !== sender else { return }
-        heldKey = nil
-        guard !held.typedEarly, case .char(let c) = held.key else { return }
-        held.typedEarly = true
-        typeCharacter(c)
-    }
-
-    /// A key other than a letter was touched.
+    /// A key other than a letter was touched: letters still held are typed first.
     @objc private func otherKeyDown() {
-        typeHeldKey()
+        rowsStack.typePending()
         feedback()
     }
 
-    @objc private func keyDown(_ sender: KeyButton, event: UIEvent?) {
-        noteTouch(on: sender, event: event)
-        typeHeldKey(unless: sender)
-        sender.typedEarly = false
-        heldKey = sender
-        feedback()
+    /// A finger is on a letter: show it enlarged above the key.
+    private func letterPressed(_ sender: KeyButton, landed: Bool) {
+        if landed { feedback() }
         guard let root = view, let title = sender.title(for: .normal) else { return }
         let key = sender.convert(sender.bounds, to: root)
         let width = max(key.width + 14, 44)
@@ -556,21 +548,6 @@ final class KeyboardViewController: UIInputViewController {
         preview.frame = CGRect(x: x, y: max(0, key.minY - key.height - 6), width: width, height: key.height + 4)
         preview.isHidden = false
         root.bringSubviewToFront(preview)
-    }
-
-    /// The finger slid off the key.
-    @objc private func keyLeft(_ sender: KeyButton) {
-        if heldKey === sender { heldKey = nil }
-        preview.isHidden = true
-    }
-
-    /// The finger lifted away from the key, or the touch was taken over by the system.
-    @objc private func keyEnded(_ sender: KeyButton) {
-        if heldKey === sender {
-            heldKey = nil
-            preview.isHidden = true
-        }
-        sender.typedEarly = false
     }
 
     /// Holding the space bar turns it into a cursor control, as on the Apple keyboard.
@@ -621,16 +598,9 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: typing
 
     @objc private func keyTapped(_ sender: KeyButton) {
-        // A newer key may still be held, with its enlarged letter showing.
-        if heldKey == nil || heldKey === sender { preview.isHidden = true }
-        if heldKey === sender { heldKey = nil }
+        preview.isHidden = true
         switch sender.key {
         case .char(let c):
-            if sender.typedEarly {
-                // Already typed when the next key was touched.
-                sender.typedEarly = false
-                return
-            }
             typeCharacter(c)
         case .shift:
             let now = Date()
@@ -712,16 +682,22 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Times a touch from the finger landing to the keyboard being told, and
-    /// notes whether it landed between keys.
-    private func noteTouch(on key: KeyButton, event: UIEvent?) {
-        guard let touch = event?.allTouches?.first(where: { $0.view === key && $0.phase == .began }) else { return }
-        let reach = max(0, (ProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000)
-        typing.timed += 1
-        typing.reachTotal += reach
-        typing.reachWorst = max(typing.reachWorst, reach)
-        if reach > Bridge.Typing.slowReach { typing.reachSlow += 1 }
-        if !key.bounds.contains(touch.location(in: key)) { typing.betweenKeys += 1 }
+    private func count(_ note: KeyArea.Note) {
+        switch note {
+        case .landed(let delay, let betweenKeys):
+            if let reach = delay {
+                typing.timed += 1
+                typing.reachTotal += reach
+                typing.reachWorst = max(typing.reachWorst, reach)
+                if reach > Bridge.Typing.slowReach { typing.reachSlow += 1 }
+            }
+            if betweenKeys { typing.betweenKeys += 1 }
+        case .slid:
+            typing.slid += 1
+        case .takenAway(let typed):
+            typing.takenAway += 1
+            if typed { typing.rescued += 1 }
+        }
         typingUnsaved = true
     }
 
@@ -940,7 +916,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func deleteDown() {
-        typeHeldKey()
+        rowsStack.typePending()
         feedback()
         deleteOnce()
         deleteTimer?.invalidate()
@@ -1102,7 +1078,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func candidateTapped(_ sender: UIButton) {
-        typeHeldKey()
+        rowsStack.typePending()
         feedback()
         if !pinyin.isEmpty && candidatesFor != pinyin {
             // The bar was a moment behind the letters: show the right choices, and let the user tap again.
@@ -1195,7 +1171,7 @@ final class KeyboardViewController: UIInputViewController {
     /// Hold to talk: the recording starts as the finger lands, so a held key
     /// can be let go to stop. A quick tap leaves it listening until the next tap.
     @objc private func micDown() {
-        typeHeldKey()
+        rowsStack.typePending()
         startedByPress = false
         micDownAt = Date()
         let config = Bridge.readConfig()
@@ -1554,6 +1530,7 @@ final class KeyboardViewController: UIInputViewController {
         let showLive = (here == .listening || here == .writing) && (local?.liveActive ?? false)
         if livePanel.isHidden == showLive {
             livePanel.isHidden = !showLive
+            if showLive { rowsStack.forgetPresses() }
             rowsStack.alpha = showLive ? 0 : 1
             rowsStack.isUserInteractionEnabled = !showLive
         }

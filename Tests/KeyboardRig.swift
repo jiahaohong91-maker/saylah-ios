@@ -139,13 +139,27 @@ final class KeyboardRig {
         }
     }
 
-    /// A finger lands on a key and stays there.
+    /// Where the middle of a key is, in the key area's own coordinates.
+    func middle(_ key: Key, file: StaticString = #filePath, line: UInt = #line) -> CGPoint {
+        guard let button = keys.first(where: { $0.key == key }) else {
+            XCTFail("there is no \(key) key on this page", file: file, line: line)
+            return .zero
+        }
+        return button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: keyboard.rowsStack)
+    }
+
+    /// A finger lands on a key and stays there. Letters go through the key
+    /// area's own touch handling, as real fingers do.
     func press(_ key: Key, file: StaticString = #filePath, line: UInt = #line) {
         guard let button = keys.first(where: { $0.key == key }) else {
             XCTFail("there is no \(key) key on this page", file: file, line: line)
             return
         }
-        button.sendActions(for: .touchDown)
+        if case .char(let c) = key {
+            keyboard.rowsStack.began(c, at: middle(key), time: ProcessInfo.processInfo.systemUptime)
+        } else {
+            button.sendActions(for: .touchDown)
+        }
     }
 
     /// The finger lifts off the key it was pressing.
@@ -154,7 +168,11 @@ final class KeyboardRig {
             XCTFail("there is no \(key) key on this page", file: file, line: line)
             return
         }
-        button.sendActions(for: .touchUpInside)
+        if case .char(let c) = key {
+            keyboard.rowsStack.ended(c, at: middle(key))
+        } else {
+            button.sendActions(for: .touchUpInside)
+        }
     }
 
     /// Presses letter and symbol keys one by one.

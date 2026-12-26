@@ -16,10 +16,12 @@ struct KeyboardSpeedView: View {
                     LabeledContent("Keys typed", value: "\(t.keys)")
                     LabeledContent("Taps between keys", value: "\(t.betweenKeys)")
                         .accessibilityIdentifier("speed-between")
+                    LabeledContent("Slid to another key", value: "\(t.slid)")
+                    LabeledContent("Touches iOS took away", value: t.takenAway == 0 ? "0" : "\(t.takenAway) (\(t.rescued) typed anyway)")
                 } header: {
                     Text("Since \(Date(timeIntervalSince1970: t.since).formatted(date: .abbreviated, time: .shortened)), build \(t.build)")
                 } footer: {
-                    Text("A tap between two keys, or at the edge of the screen, types the nearest key.")
+                    Text("A tap between two keys, or at the edge of the screen, types the nearest key. A quick tap that iOS takes away from the keyboard is typed all the same.")
                 }
 
                 Section {
