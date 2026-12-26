@@ -212,9 +212,14 @@ final class KeyboardViewController: UIInputViewController {
             }
             holder = wrapper.superview
         }
-        // iOS forgets this request when the keyboard changes size or app, so it is asked again each time.
-        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        // iOS forgets this request when the keyboard changes size or app, so it
+        // is asked again, though not on every small layout while typing.
+        if Date().timeIntervalSince(edgesAskedAt) > 1 {
+            edgesAskedAt = Date()
+            setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        }
     }
+    private var edgesAskedAt = Date.distantPast
 
     /// Ask iOS to let the keyboard have a touch at the screen's edges before its own edge swipes.
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
