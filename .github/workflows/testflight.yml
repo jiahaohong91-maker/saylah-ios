@@ -68,6 +68,7 @@ jobs:
             SL_PRIVACY_URL="$PRIVACY_URL" \
             SL_SIGN_STYLE=Manual SL_SIGN_IDENTITY="Apple Distribution" \
             SL_APP_PROFILE="$APP_PROFILE" SL_KEYBOARD_PROFILE="$KEYBOARD_PROFILE" \
+            SL_APP_GROUP="$APP_GROUP" \
             "${EXTRA[@]}" \
             2>&1 | tee archive.log | grep -E "(error|\*\* )" || true
           grep -q "\*\* ARCHIVE SUCCEEDED \*\*" archive.log
@@ -78,12 +79,13 @@ jobs:
       - name: Check the archived app
         run: |
           APP="$RUNNER_TEMP/SayLah.xcarchive/Products/Applications/SayLah.app"
+          test -n "$APP_GROUP"
           python3 Tools/check_app_bundle.py "$APP"
           echo "--- what the app and keyboard are allowed to do"
           codesign -d --entitlements - --xml "$APP" 2>/dev/null | plutil -p - || true
           codesign -d --entitlements - --xml "$APP/PlugIns/SayLahKeyboard.appex" 2>/dev/null | plutil -p - || true
-          codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q "group.$BUNDLE_ID"
-          codesign -d --entitlements - --xml "$APP/PlugIns/SayLahKeyboard.appex" 2>/dev/null | grep -q "group.$BUNDLE_ID"
+          codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -qF "$APP_GROUP"
+          codesign -d --entitlements - --xml "$APP/PlugIns/SayLahKeyboard.appex" 2>/dev/null | grep -qF "$APP_GROUP"
       - name: Upload to App Store Connect
         run: |
           set -o pipefail

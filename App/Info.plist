@@ -57,7 +57,7 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>SLAppGroup</key>
-	<string>group.$(SL_BUNDLE_ID)</string>
+	<string>$(SL_APP_GROUP)</string>
 	<key>SLURLScheme</key>
 	<string>$(SL_URL_SCHEME)</string>
 	<key>SLPrivacyPolicyURL</key>

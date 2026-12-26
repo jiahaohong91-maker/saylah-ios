@@ -5,6 +5,10 @@
 // Must be unique on the App Store. Use a domain you control, reversed.
 SL_BUNDLE_ID = com.example.saylah
 
+// The App Group the app and keyboard share. Normally "group." plus the bundle
+// ID; the TestFlight workflow uses the spelling registered with Apple.
+SL_APP_GROUP = group.$(SL_BUNDLE_ID)
+
 // Your 10-character Apple Developer Team ID. Leave empty for simulator builds;
 // the TestFlight workflow fills it in from a GitHub secret.
 SL_TEAM_ID =

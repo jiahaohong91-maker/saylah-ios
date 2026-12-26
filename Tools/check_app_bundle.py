@@ -42,7 +42,8 @@ def main():
     check("audio" in info.get("UIBackgroundModes", []), "background audio is declared")
     schemes = [s for t in info.get("CFBundleURLTypes", []) for s in t.get("CFBundleURLSchemes", [])]
     check(info.get("SLURLScheme") in schemes, f"private link is registered ({schemes})")
-    check(info.get("SLAppGroup") == "group." + app_id, f"shared folder name matches the bundle ID ({info.get('SLAppGroup')})")
+    expected_group = os.environ.get("APP_GROUP") or "group." + app_id
+    check(info.get("SLAppGroup") == expected_group, f"shared folder name is the expected one ({info.get('SLAppGroup')})")
     check(str(info.get("SLPrivacyPolicyURL", "")).startswith("https://"), f"privacy policy address is a web address ({info.get('SLPrivacyPolicyURL')})")
     check(info.get("ITSAppUsesNonExemptEncryption") is False, "export compliance answer is set")
     check("CFBundleIcons" in info or "CFBundleIconName" in info, "app icon is set")

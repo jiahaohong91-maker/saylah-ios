@@ -23,7 +23,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>SayLah records your voice only while you dictate, after you tap the microphone button, and turns what you say into text.</string>
 	<key>SLAppGroup</key>
-	<string>group.$(SL_BUNDLE_ID)</string>
+	<string>$(SL_APP_GROUP)</string>
 	<key>SLURLScheme</key>
 	<string>$(SL_URL_SCHEME)</string>
 	<key>NSExtension</key>

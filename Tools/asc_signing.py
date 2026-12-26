@@ -211,7 +211,11 @@ def main():
         os.remove(leftover)
 
     # 5. App Store provisioning profiles for the app and the keyboard.
-    group = "group." + bundle
+    # The shared folder is normally "group." + the bundle ID. Apple keeps the
+    # capital letters it was registered with, so take the spelling from the
+    # profiles themselves.
+    expected_group = "group." + bundle
+    group = None
     names = {}
     homes = [os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles"),
              os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Profiles")]
@@ -232,9 +236,18 @@ def main():
             f.write(content)
         decoded = plistlib.loads(subprocess.run(["security", "cms", "-D", "-i", local], check=True, capture_output=True).stdout)
         groups = decoded.get("Entitlements", {}).get("com.apple.security.application-groups", [])
-        if group not in groups:
-            stop(f"The identifier {identifier} is not set up to use the shared folder {group}. At developer.apple.com > Identifiers, "
-                 f"open {identifier}, tick App Groups, press Configure and choose {group}. Then run this again. (README step 3)")
+        match = [g for g in groups if g.lower() == expected_group.lower()]
+        if not match and len(groups) == 1:
+            match = groups  # one group, named differently: use it if both targets share it
+        if not match:
+            stop(f"The identifier {identifier} is not set up to use a shared folder ({len(groups)} App Groups are attached to it). "
+                 f"At developer.apple.com > Identifiers, open {identifier}, tick App Groups, press Configure and choose "
+                 f"{expected_group}. Then run this again. (README step 3)")
+        if group is None:
+            group = match[0]
+        elif match[0] != group:
+            stop("The app and the keyboard are attached to different App Groups, so they could not share anything. "
+                 "At developer.apple.com > Identifiers, attach the same App Group to both identifiers. (README step 3)")
         names[role] = name
         print(f"profile created for {identifier}: {name}")
 
@@ -242,6 +255,9 @@ def main():
     if env_file:
         with open(env_file, "a") as f:
             f.write(f"APP_PROFILE={names['app']}\nKEYBOARD_PROFILE={names['keyboard']}\nSIGNING_KEYCHAIN={keychain}\n")
+            f.write(f"APP_GROUP={group}\n")
+        print(f"::add-mask::{group}")  # keep the identifier out of the public log
+    print("shared folder: as registered" + ("" if group == expected_group else " (spelled differently from 'group.' + the bundle ID, which is fine)"))
     print("signing is ready")
 
 
