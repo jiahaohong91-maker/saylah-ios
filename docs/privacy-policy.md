@@ -1,8 +1,8 @@
 # SayLah privacy policy
 
-_Last updated: [DATE]_
+_Last updated: 26 December 2026_
 
-SayLah is published by [YOUR NAME] ("we"). Contact: [YOUR EMAIL].
+SayLah is published by Jeremy ("we"). Contact: epsilondesignsg@gmail.com.
 
 ## The short version
 
