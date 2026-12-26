@@ -94,6 +94,15 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink("Keyboard speed") {
+                        KeyboardSpeedView()
+                    }
+                    .accessibilityIdentifier("settings-keyboard-speed")
+                } footer: {
+                    Text("How quickly the keyboard's keys respond on this iPhone.")
+                }
+
+                Section {
                     Picker("Tidy-up", selection: model.binding(\.tidy)) {
                         ForEach(TidyLevel.allCases, id: \.self) { Text($0.label).tag($0) }
                     }

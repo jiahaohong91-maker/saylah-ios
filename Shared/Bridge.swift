@@ -26,13 +26,19 @@ enum Bridge {
     /// The automated tests point this at a temporary folder.
     static var overrideDirectory: URL?
 
+    /// Found once and kept: asking iOS where the shared folder is, and making
+    /// sure it exists, is slow enough to matter when done several times a second.
+    private static var foundContainer: URL?
+
     static var container: URL? {
         if let o = overrideDirectory { return o }
+        if let known = foundContainer { return known }
         let id = groupID
         if id.isEmpty { return nil }
         guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) else { return nil }
         let dir = base.appendingPathComponent("bridge", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        foundContainer = dir
         return dir
     }
 
@@ -179,5 +185,60 @@ enum Bridge {
 
     static func clearResult() {
         if let url = container?.appendingPathComponent("result.json") { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// How quickly the keyboard's keys respond, measured on the phone itself
+    /// and shown in the app under Settings > Keyboard speed. Counts and
+    /// times only: never what was typed.
+    struct Typing: Codable, Equatable {
+        /// Letters and symbols typed since `since`.
+        var keys = 0
+        /// Key presses that were timed from the finger touching the glass.
+        var timed = 0
+        /// Taps that landed in a gap between keys and typed the nearest key.
+        var betweenKeys = 0
+        /// Milliseconds from the finger touching the glass to the keyboard being told.
+        var reachTotal = 0.0
+        var reachWorst = 0.0
+        /// How many took longer than `slowReach`.
+        var reachSlow = 0
+        /// Milliseconds the keyboard took to hand a letter to the app.
+        var typeTotal = 0.0
+        var typeWorst = 0.0
+        /// How many took longer than `slowType`.
+        var typeSlow = 0
+        /// Seconds since 1970.
+        var since = 0.0
+        var build = ""
+
+        static let slowReach = 50.0
+        static let slowType = 30.0
+
+        var reachAverage: Double { timed > 0 ? reachTotal / Double(timed) : 0 }
+        var typeAverage: Double { keys > 0 ? typeTotal / Double(keys) : 0 }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            keys = (try? c.decodeIfPresent(Int.self, forKey: .keys)) ?? 0
+            timed = (try? c.decodeIfPresent(Int.self, forKey: .timed)) ?? 0
+            betweenKeys = (try? c.decodeIfPresent(Int.self, forKey: .betweenKeys)) ?? 0
+            reachTotal = (try? c.decodeIfPresent(Double.self, forKey: .reachTotal)) ?? 0
+            reachWorst = (try? c.decodeIfPresent(Double.self, forKey: .reachWorst)) ?? 0
+            reachSlow = (try? c.decodeIfPresent(Int.self, forKey: .reachSlow)) ?? 0
+            typeTotal = (try? c.decodeIfPresent(Double.self, forKey: .typeTotal)) ?? 0
+            typeWorst = (try? c.decodeIfPresent(Double.self, forKey: .typeWorst)) ?? 0
+            typeSlow = (try? c.decodeIfPresent(Int.self, forKey: .typeSlow)) ?? 0
+            since = (try? c.decodeIfPresent(Double.self, forKey: .since)) ?? 0
+            build = (try? c.decodeIfPresent(String.self, forKey: .build)) ?? ""
+        }
+    }
+
+    static func readTyping() -> Typing? { read("typing.json", Typing.self) }
+    static func writeTyping(_ t: Typing) { write("typing.json", t) }
+
+    static func clearTyping() {
+        if let url = container?.appendingPathComponent("typing.json") { try? FileManager.default.removeItem(at: url) }
     }
 }

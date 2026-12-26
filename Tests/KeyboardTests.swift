@@ -323,6 +323,35 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertNil(rig.keyboard.rowsStack.hitTest(CGPoint(x: 100, y: 30), with: nil))
     }
 
+    /// The keyboard counts and times its key presses for the app's Keyboard speed screen.
+    func testKeyTimingsAreSavedForTheApp() throws {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        XCTAssertNil(Bridge.readTyping(), "nothing is saved before any typing")
+        rig.type("hello")
+        rig.tap(.space)
+        rig.type("you")
+        rig.keyboard.saveTypingTimes()
+        let saved = try XCTUnwrap(Bridge.readTyping())
+        XCTAssertEqual(saved.keys, 8, "letters are counted; space and the other keys are not")
+        XCTAssertGreaterThan(saved.typeTotal, 0)
+        XCTAssertGreaterThanOrEqual(saved.typeWorst, saved.typeAverage)
+        XCTAssertFalse(saved.build.isEmpty)
+        let file = try String(contentsOf: rig.folder.appendingPathComponent("typing.json"), encoding: .utf8)
+        XCTAssertFalse(file.lowercased().contains("hello"), "what was typed is never saved")
+
+        // The count carries on when the keyboard comes back, and starts afresh after the app's "Start again".
+        rig.keyboard.loadTypingTimes()
+        rig.type("ok")
+        rig.keyboard.saveTypingTimes()
+        XCTAssertEqual(Bridge.readTyping()?.keys, 10)
+        Bridge.clearTyping()
+        rig.keyboard.loadTypingTimes()
+        rig.type("a")
+        rig.keyboard.saveTypingTimes()
+        XCTAssertEqual(Bridge.readTyping()?.keys, 1)
+    }
+
     /// As on a real iPhone: suggestions and word choices are worked out a
     /// moment after the key, never during it.
     func testTypingDoesNotWaitForSuggestions() async {

@@ -25,6 +25,9 @@ that belongs to you. Everything else stays on your iPhone.
 - The words you teach it, your settings and the optional "About you" note.
 - The Whisper speech model, if you download it, in the storage SayLah shares
   with its keyboard. It is left out of backups.
+- How quickly the keyboard's keys respond: a count of key presses and how
+  many milliseconds they took, shown under Settings > Keyboard speed. It
+  holds no letters or words, stays on your iPhone and is never sent anywhere.
 
 You can delete all of it at any time in Settings > Delete all my data, or by
 deleting the app.
@@ -78,7 +81,9 @@ stay entirely on the phone.
 The SayLah keyboard needs Full Access for dictation only: to record after
 you tap its microphone button, to send that recording to Gemini, and to pass
 messages to the SayLah app on your iPhone. The keyboard does not record what
-you type, does not store it and does not send it anywhere. Typing works
+you type, does not store it and does not send it anywhere. It counts key
+presses and times them, without the letters, so that slow typing can be
+found and fixed. Typing works
 without Full Access.
 
 ## Microphone

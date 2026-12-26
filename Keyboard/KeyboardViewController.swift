@@ -42,6 +42,12 @@ final class KeyboardViewController: UIInputViewController {
     /// once, as on the Apple keyboard, so fast two-thumb typing comes out in
     /// the order the keys were touched.
     private weak var heldKey: KeyButton?
+    /// How quickly the keys respond, for the app's Keyboard speed screen.
+    private var typing = Bridge.Typing()
+    private var typingUnsaved = false
+    private var lastKeyAt = Date.distantPast
+    /// Whether the keyboard may reach the shared folder and vibrate; asked once each time it appears.
+    private var fullAccessNow: Bool?
     /// The last auto-correction, so one tap on delete can take it back.
     private var lastCorrection: (typed: String, changedTo: String)?
     /// A word the user just restored: leave it alone this time.
@@ -95,7 +101,13 @@ final class KeyboardViewController: UIInputViewController {
     /// The most recent dictation, for the Last button.
     private var lastDictation: Bridge.Last?
     private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
-    private var fullAccess: Bool { fullAccessOverride ?? hasFullAccess }
+    private var fullAccess: Bool {
+        if let override = fullAccessOverride { return override }
+        if let known = fullAccessNow { return known }
+        let now = hasFullAccess
+        fullAccessNow = now
+        return now
+    }
 
     // MARK: views
 
@@ -165,7 +177,9 @@ final class KeyboardViewController: UIInputViewController {
             h.isActive = true
             heightConstraint = h
         }
+        fullAccessNow = nil
         loadConfig()
+        loadTypingTimes()
         updateShiftForContext()
         refreshSuggestions()
         startPolling()
@@ -212,6 +226,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         // Half-typed pinyin stays in the text as plain letters.
         commitPinyinRaw()
+        saveTypingTimes()
         stopPolling()
         deleteTimer?.invalidate()
         deleteTimer = nil
@@ -455,7 +470,7 @@ final class KeyboardViewController: UIInputViewController {
             b.setTitle(shown, for: .normal)
             b.accessibilityLabel = shown
             b.addTarget(self, action: #selector(keyTapped(_:)), for: .touchUpInside)
-            b.addTarget(self, action: #selector(keyDown(_:)), for: .touchDown)
+            b.addTarget(self, action: #selector(keyDown(_:event:)), for: .touchDown)
             b.addTarget(self, action: #selector(keyLeft(_:)), for: .touchDragExit)
             b.addTarget(self, action: #selector(keyEnded(_:)), for: [.touchUpOutside, .touchCancel])
         case .shift:
@@ -526,7 +541,8 @@ final class KeyboardViewController: UIInputViewController {
         feedback()
     }
 
-    @objc private func keyDown(_ sender: KeyButton) {
+    @objc private func keyDown(_ sender: KeyButton, event: UIEvent?) {
+        noteTouch(on: sender, event: event)
         typeHeldKey(unless: sender)
         sender.typedEarly = false
         heldKey = sender
@@ -668,7 +684,60 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    // MARK: how quickly the keys respond
+
+    /// Starts from what is saved, so the count carries on between apps. The
+    /// app's "Start again" removes the file, which starts the count afresh.
+    func loadTypingTimes() {
+        guard fullAccess else { return }
+        let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? ""
+        if let saved = Bridge.readTyping(), saved.build == build {
+            if !typingUnsaved { typing = saved }
+        } else {
+            typing = Bridge.Typing()
+            typing.build = build
+            typing.since = Date().timeIntervalSince1970
+        }
+    }
+
+    /// Written when the typing pauses or the keyboard goes away, never during a key press.
+    func saveTypingTimes() {
+        guard typingUnsaved, fullAccess else { return }
+        typingUnsaved = false
+        let snapshot = typing
+        if Bridge.overrideDirectory != nil {
+            Bridge.writeTyping(snapshot)
+        } else {
+            DispatchQueue.global(qos: .utility).async { Bridge.writeTyping(snapshot) }
+        }
+    }
+
+    /// Times a touch from the finger landing to the keyboard being told, and
+    /// notes whether it landed between keys.
+    private func noteTouch(on key: KeyButton, event: UIEvent?) {
+        guard let touch = event?.allTouches?.first(where: { $0.view === key && $0.phase == .began }) else { return }
+        let reach = max(0, (ProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000)
+        typing.timed += 1
+        typing.reachTotal += reach
+        typing.reachWorst = max(typing.reachWorst, reach)
+        if reach > Bridge.Typing.slowReach { typing.reachSlow += 1 }
+        if !key.bounds.contains(touch.location(in: key)) { typing.betweenKeys += 1 }
+        typingUnsaved = true
+    }
+
     private func typeCharacter(_ c: String) {
+        let started = ProcessInfo.processInfo.systemUptime
+        typeCharacterNow(c)
+        let took = (ProcessInfo.processInfo.systemUptime - started) * 1000
+        typing.keys += 1
+        typing.typeTotal += took
+        typing.typeWorst = max(typing.typeWorst, took)
+        if took > Bridge.Typing.slowType { typing.typeSlow += 1 }
+        typingUnsaved = true
+        lastKeyAt = Date()
+    }
+
+    private func typeCharacterNow(_ c: String) {
         let isLetter = c.count == 1 && (c >= "a" && c <= "z")
         if chinese && page == .letters && isLetter && engine != nil {
             pinyin += c
@@ -1385,6 +1454,7 @@ final class KeyboardViewController: UIInputViewController {
     /// Looks for finished text from the app and types it, once.
     func poll() {
         pollCount += 1
+        if typingUnsaved && Date().timeIntervalSince(lastKeyAt) > 1.5 { saveTypingTimes() }
         if pollCount % 8 == 0 { loadConfig() }
         if let result = Bridge.readResult(), result.isFresh, result.id != defaults.string(forKey: "lastResultID") {
             defaults.set(result.id, forKey: "lastResultID")

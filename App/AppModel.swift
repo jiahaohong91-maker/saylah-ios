@@ -613,6 +613,7 @@ final class AppModel: ObservableObject {
         Kit.clear()
         Kit.clearLimits()
         Bridge.clearLast()
+        Bridge.clearTyping()
         _ = Kit.drain()
         OnDevice.delete()
         whisperTest = ""
