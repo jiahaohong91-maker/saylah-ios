@@ -141,6 +141,8 @@ final class KeyboardRig {
 
     /// Where the middle of a key is, in the key area's own coordinates.
     func middle(_ key: Key, file: StaticString = #filePath, line: UInt = #line) -> CGPoint {
+        // Keys made a moment ago (after a change of page or language) have no place until laid out.
+        layout()
         guard let button = keys.first(where: { $0.key == key }) else {
             XCTFail("there is no \(key) key on this page", file: file, line: line)
             return .zero
