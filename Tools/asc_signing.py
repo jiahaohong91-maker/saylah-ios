@@ -14,6 +14,7 @@ import base64
 import json
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -85,6 +86,55 @@ def run(*args, **kwargs):
     return subprocess.run(list(args), check=True, capture_output=True, text=True, **kwargs)
 
 
+def identifier_hints(asc, bundle, role):
+    """Says what looks wrong without printing any identifier: this log can be public."""
+    def plain(text):
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    hints = []
+    if bundle == "com.yourname.saylah":
+        hints.append("APP_BUNDLE_ID is the example from the instructions. It must be the identifier you registered.")
+    if bundle.lower().startswith("group."):
+        hints.append("APP_BUNDLE_ID starts with 'group.'. It must be the app's identifier, not the App Group's.")
+    if bundle.lower().endswith(".keyboard"):
+        hints.append("APP_BUNDLE_ID ends with '.keyboard'. It must be the app's identifier, without that ending.")
+    if re.search(r"[^A-Za-z0-9.\-]", bundle):
+        hints.append("APP_BUNDLE_ID holds a character that identifiers cannot have (a space, quote, underscore or line break).")
+    try:
+        registered = [i["attributes"]["identifier"] for i in asc.all("/bundleIds?limit=200")]
+    except Exception as e:  # the hints are a courtesy; never hide the real message
+        return hints + [f"(could not list the account's identifiers: {e})"]
+    hints.append(f"The key can see {len(registered)} identifier(s) in this Apple account; "
+                 f"APP_BUNDLE_ID is {len(bundle)} characters long with {bundle.count('.') + 1} dot-separated parts.")
+    if not registered:
+        hints.append("None at all: the identifiers may have been registered under a different Apple team from the one this key belongs to.")
+        return hints
+    wanted = bundle if role == "app" else bundle + ".keyboard"
+    if any(r.lower() == wanted.lower() for r in registered):
+        hints.append("One registered identifier matches except for capital letters. Copy it exactly as registered.")
+    elif any(plain(r) == plain(wanted) for r in registered):
+        hints.append("One registered identifier matches except for punctuation (a dot, hyphen or space). Copy it exactly as registered.")
+    pairs = [r for r in registered if r + ".keyboard" in registered]
+    hints.append(f"Registered app-and-keyboard pairs (X and X.keyboard): {len(pairs)}.")
+    if pairs:
+        import difflib
+        best = max(pairs, key=lambda r: difflib.SequenceMatcher(None, r.lower(), bundle.lower()).ratio())
+        same = 0
+        for a, b in zip(best, bundle):
+            if a != b:
+                break
+            same += 1
+        hints.append(f"The closest registered pair is {len(best)} characters long with {best.count('.') + 1} parts; "
+                     f"it and APP_BUNDLE_ID agree for the first {same} characters.")
+    else:
+        keyboards = [r for r in registered if r.lower().endswith(".keyboard")]
+        hints.append(f"Identifiers ending in '.keyboard': {len(keyboards)}. "
+                     "The keyboard's identifier must be the app's identifier with '.keyboard' on the end.")
+    if any("*" in r for r in registered):
+        hints.append("At least one identifier is a wildcard (it has a *). SayLah needs two explicit identifiers.")
+    return hints
+
+
 def main():
     out_dir = sys.argv[1]
     os.makedirs(out_dir, exist_ok=True)
@@ -102,8 +152,10 @@ def main():
                 found[role] = item["id"]
     for role, identifier in wanted.items():
         if role not in found:
+            hints = identifier_hints(asc, bundle, role)
             stop(f"The identifier {identifier} does not exist in your Apple developer account yet. "
-                 "Create it at developer.apple.com > Certificates, Identifiers & Profiles > Identifiers (README step 3).")
+                 "Create it at developer.apple.com > Certificates, Identifiers & Profiles > Identifiers (README step 3)."
+                 + "".join("\n  - " + h for h in hints))
     print("identifiers found:", ", ".join(wanted.values()))
 
     # 2. Remove what the previous run left behind.
