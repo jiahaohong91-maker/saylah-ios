@@ -206,6 +206,8 @@ final class KeyArea: UIStackView {
     /// Letters come to this view; every other key gets its own touches.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+        // Keys made a moment ago (after a change of page) have no place until laid out.
+        layoutIfNeeded()
         guard let key = nearestKey(to: point) else { return nil }
         if case .char = key.key { return self }
         return key
@@ -241,6 +243,7 @@ final class KeyArea: UIStackView {
     func began(_ id: AnyHashable, at point: CGPoint, time: TimeInterval, delay: Double? = nil) {
         // Another key was still held: it is typed first.
         typePending()
+        layoutIfNeeded()
         guard let key = nearestKey(to: point, lettersOnly: true) else { return }
         presses.append(Press(id: id, key: key, start: point, began: time))
         key.isHighlighted = true
