@@ -51,6 +51,8 @@ def main():
     check(os.path.exists(os.path.join(app, "PrivacyInfo.xcprivacy")), "app privacy manifest is included")
     check(os.path.isdir(os.path.join(app, "Metadata.appintents")), "the Siri and Shortcuts action is registered")
     check("arm64" in archs(os.path.join(app, info.get("CFBundleExecutable", "SayLah"))), "app is built for iPhone (arm64)")
+    # An app that also declares iPad must support every orientation, or Apple refuses the upload.
+    check(info.get("UIDeviceFamily") == [1], f"app is declared for iPhone only ({info.get('UIDeviceFamily')})")
 
     ext = os.path.join(app, "PlugIns", "SayLahKeyboard.appex")
     check(os.path.isdir(ext), "keyboard is embedded in the app")
@@ -71,6 +73,7 @@ def main():
         check(os.path.exists(db) and os.path.getsize(db) > 1_000_000, "Chinese dictionary is included with the keyboard")
         check(os.path.exists(os.path.join(ext, "PrivacyInfo.xcprivacy")), "keyboard privacy manifest is included")
         check("arm64" in archs(os.path.join(ext, kinfo.get("CFBundleExecutable", "SayLahKeyboard"))), "keyboard is built for iPhone (arm64)")
+        check(kinfo.get("UIDeviceFamily") == [1], f"keyboard is declared for iPhone only ({kinfo.get('UIDeviceFamily')})")
 
     binary = os.path.join(app, info.get("CFBundleExecutable", "SayLah"))
     try:

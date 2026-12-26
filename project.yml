@@ -46,6 +46,9 @@ targets:
       base:
         PRODUCT_NAME: SayLah
         PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID)
+        # iPhone only. It has to be said on each target: XcodeGen's own default
+        # for a target is iPhone and iPad, and that wins over the project setting.
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/SayLah.entitlements
         CODE_SIGN_IDENTITY: $(SL_SIGN_IDENTITY)
@@ -70,6 +73,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).keyboard
+        TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: Keyboard/Info.plist
         CODE_SIGN_ENTITLEMENTS: Keyboard/Keyboard.entitlements
         CODE_SIGN_IDENTITY: $(SL_SIGN_IDENTITY)
@@ -93,6 +97,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).tests
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: $(TEST_HOST)
         # The tests use a stand-in for Whisper, so this bundle never links WhisperKit.
@@ -107,6 +112,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SL_BUNDLE_ID).uitests
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: SayLah
 schemes:
