@@ -124,6 +124,7 @@ final class KeyboardViewController: UIInputViewController {
     /// The text field reported those letters back, so a later mismatch means the app ended the composition.
     private var markedConfirmed = false
     let rowsStack = KeyArea()
+    let touchBacking = TouchBacking(frame: .zero)
     /// Covers the keys while listening, showing the words as they are heard.
     let livePanel = UIView()
     let liveLabel = UILabel()
@@ -142,6 +143,7 @@ final class KeyboardViewController: UIInputViewController {
         if OnDevice.makeModel == nil { OnDevice.makeModel = { WhisperSpeechModel() } }
         #endif
         OnDevice.keyboardStarted()
+        buildTouchBacking()
         buildTopBar()
         buildRows()
         buildPreview()
@@ -240,6 +242,19 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     // MARK: building
+
+    /// Without this, taps in the gaps between keys never reach the keyboard (see `TouchBacking`).
+    private func buildTouchBacking() {
+        guard let root = view else { return }
+        touchBacking.translatesAutoresizingMaskIntoConstraints = false
+        root.insertSubview(touchBacking, at: 0)
+        NSLayoutConstraint.activate([
+            touchBacking.topAnchor.constraint(equalTo: root.topAnchor),
+            touchBacking.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            touchBacking.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            touchBacking.trailingAnchor.constraint(equalTo: root.trailingAnchor)
+        ])
+    }
 
     private func buildTopBar() {
         guard let root = view else { return }
@@ -697,6 +712,8 @@ final class KeyboardViewController: UIInputViewController {
         case .takenAway(let typed):
             typing.takenAway += 1
             if typed { typing.rescued += 1 }
+        case .rolledOver:
+            typing.rolledOver += 1
         }
         typingUnsaved = true
     }

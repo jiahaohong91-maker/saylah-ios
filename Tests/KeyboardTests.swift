@@ -252,6 +252,8 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertEqual(rig.field.text, "hi")
         rig.lift(.char("h"))
         XCTAssertEqual(rig.field.text, "hi", "letting go of the first key afterwards types nothing more")
+        rig.keyboard.saveTypingTimes()
+        XCTAssertEqual(Bridge.readTyping()?.rolledOver, 1, "overlapping key presses are counted for the speed screen")
 
         // Three keys down at once, let go in a jumble.
         rig.press(.char("y"))
@@ -328,6 +330,30 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertNil(rig.keyboard.rowsStack.hitTest(CGPoint(x: 100, y: 30), with: nil))
     }
 
+    /// iOS only passes a keyboard the touches that land on something it has drawn.
+    func testTheWholeKeyboardCanBeTouched() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.layout()
+        let root = rig.keyboard.view!
+        let backing = rig.keyboard.touchBacking
+        XCTAssertTrue(backing.superview === root)
+        XCTAssertEqual(backing.frame, root.bounds, "it covers every spot, gaps and edges included")
+        XCTAssertTrue(root.subviews.first === backing, "and sits behind everything else")
+        XCTAssertFalse(backing.isUserInteractionEnabled, "touches go to the keys in front of it")
+        var alpha: CGFloat = 0
+        backing.backgroundColor?.getWhite(nil, alpha: &alpha)
+        XCTAssertGreaterThan(alpha, 0, "it has contents of its own")
+        XCTAssertLessThan(alpha, 0.05, "too faint to see")
+        // Typing and changing page leave it where it is.
+        rig.type("hello")
+        rig.tap(.numbers)
+        rig.tap(.letters)
+        rig.layout()
+        XCTAssertTrue(root.subviews.first === backing)
+        XCTAssertEqual(backing.frame, root.bounds)
+    }
+
     /// What fingers do on the letters: land between keys, slide, wobble, and get taken away by iOS.
     func testLetterTouches() throws {
         let rig = KeyboardRig()
@@ -397,6 +423,7 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertEqual(counted.slid, 1)
         XCTAssertEqual(counted.takenAway, 3)
         XCTAssertEqual(counted.rescued, 1)
+        XCTAssertEqual(counted.rolledOver, 0)
     }
 
     /// The keyboard counts and times its key presses for the app's Keyboard speed screen.

@@ -202,6 +202,8 @@ enum Bridge {
         /// Touches iOS took away from the keyboard, and how many of them were typed all the same.
         var takenAway = 0
         var rescued = 0
+        /// Letters typed because the next key was touched before the finger lifted (two thumbs overlapping).
+        var rolledOver = 0
         /// Milliseconds from the finger touching the glass to the keyboard being told.
         var reachTotal = 0.0
         var reachWorst = 0.0
@@ -232,6 +234,7 @@ enum Bridge {
             slid = (try? c.decodeIfPresent(Int.self, forKey: .slid)) ?? 0
             takenAway = (try? c.decodeIfPresent(Int.self, forKey: .takenAway)) ?? 0
             rescued = (try? c.decodeIfPresent(Int.self, forKey: .rescued)) ?? 0
+            rolledOver = (try? c.decodeIfPresent(Int.self, forKey: .rolledOver)) ?? 0
             reachTotal = (try? c.decodeIfPresent(Double.self, forKey: .reachTotal)) ?? 0
             reachWorst = (try? c.decodeIfPresent(Double.self, forKey: .reachWorst)) ?? 0
             reachSlow = (try? c.decodeIfPresent(Int.self, forKey: .reachSlow)) ?? 0

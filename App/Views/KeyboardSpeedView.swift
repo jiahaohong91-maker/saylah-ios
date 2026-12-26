@@ -16,6 +16,7 @@ struct KeyboardSpeedView: View {
                     LabeledContent("Keys typed", value: "\(t.keys)")
                     LabeledContent("Taps between keys", value: "\(t.betweenKeys)")
                         .accessibilityIdentifier("speed-between")
+                    LabeledContent("Typed as the next key was touched", value: "\(t.rolledOver)")
                     LabeledContent("Slid to another key", value: "\(t.slid)")
                     LabeledContent("Touches iOS took away", value: t.takenAway == 0 ? "0" : "\(t.takenAway) (\(t.rescued) typed anyway)")
                 } header: {

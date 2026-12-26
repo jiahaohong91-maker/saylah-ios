@@ -145,6 +145,33 @@ final class KeyButton: UIButton {
     }
 }
 
+/// Sits behind the whole keyboard so that every spot on it can be touched.
+///
+/// iOS does not pass a third-party keyboard the touches that land on its
+/// see-through parts: they fall through to the app behind and are lost. The
+/// key caps are solid, but the gaps between and around them are not, so
+/// without this a fast typist's taps in the gaps simply vanish. A view with
+/// contents of its own, even contents too faint to see, makes the whole area
+/// count as keyboard.
+final class TouchBacking: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        // Too faint to see over the system's keyboard background, in light or dark.
+        backgroundColor = UIColor(white: 0.5, alpha: 0.02)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    /// Drawing, even drawing nothing, gives the view real contents. That is
+    /// what iOS goes by when it decides whether a touch belongs to the keyboard.
+    override func draw(_ rect: CGRect) {}
+}
+
 /// The rows of keys.
 ///
 /// The letter keys are not ordinary buttons. A button drops its letter when
@@ -170,6 +197,8 @@ final class KeyArea: UIStackView {
         case slid
         /// iOS took a touch away; `typed` when the letter was typed all the same.
         case takenAway(typed: Bool)
+        /// A letter was typed because the next key was touched before its finger lifted.
+        case rolledOver
     }
 
     /// A finger is on this letter. `landed` is false when it slid there from another key.
@@ -192,7 +221,7 @@ final class KeyArea: UIStackView {
 
     /// How far beyond the rows a touch still belongs to the keys: out to the
     /// screen's edges at the sides and bottom, but not up into the bar above.
-    private static let reach = UIEdgeInsets(top: -2, left: -10, bottom: -10, right: -10)
+    private static let reach = UIEdgeInsets(top: -4, left: -10, bottom: -10, right: -10)
     /// A finger must move this far off its key before the touch passes to the next key.
     private static let slideAfter: CGFloat = 8
     /// A touch iOS takes away is typed anyway if it was this short and moved this little.
@@ -242,6 +271,7 @@ final class KeyArea: UIStackView {
 
     func began(_ id: AnyHashable, at point: CGPoint, time: TimeInterval, delay: Double? = nil) {
         // Another key was still held: it is typed first.
+        if !presses.isEmpty { onNote?(.rolledOver) }
         typePending()
         layoutIfNeeded()
         guard let key = nearestKey(to: point, lettersOnly: true) else { return }
