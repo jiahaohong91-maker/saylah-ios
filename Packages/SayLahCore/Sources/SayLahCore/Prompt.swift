@@ -72,8 +72,8 @@ public enum Prompt {
     /// example, because the smaller Gemini models otherwise swap a few words
     /// and leave the Singlish sentence standing, or translate the Mandarin.
     static let plainEnglishLines: [String] = [
-        "PLAIN ENGLISH. The speaker does not want Singlish in the \"final\" field. Do this as well as everything above, not instead of it: a rambling message is still tightened, and paragraphs and lists are still made. It is about the English words only.",
-        "1. Mandarin stays Mandarin. Copy every Mandarin word into \"final\" exactly as it is written in the transcript, and never translate it into English. A sentence spoken mainly in Mandarin, with or without a few English words in it, is not Singlish: leave all of it as it is, Mandarin and English words alike, apart from dropping a particle such as lah or lor. \"老板说 budget 不够 lah 下个月再 review\" becomes \"老板说 budget 不够，下个月再 review\", never \"The boss said the budget is not enough\".",
+        "NO SINGLISH IN THE ENGLISH PARTS (THIS IS NOT A TRANSLATION). The speaker mixes English and Mandarin and wants both languages kept. What they do not want in the \"final\" field is Singlish. Do this as well as everything above, not instead of it: a rambling message is still tightened, and paragraphs and lists are still made.",
+        "1. Mandarin stays Mandarin. Copy every Mandarin word into \"final\" exactly as it is written in the transcript, and never translate it into English. A sentence spoken mainly in Mandarin, with or without a few English words in it, is not Singlish: leave all of it as it is, Mandarin and English words alike, apart from dropping a particle such as lah or lor. \"老板说 budget 不够 lah 下个月再 review\" becomes \"老板说 budget 不够，下个月再 review\", never \"The boss said the budget is not enough\". If the transcript has Chinese characters and your \"final\" has none, your \"final\" is wrong.",
         "2. Rewrite each sentence spoken in English the way a careful writer of standard English would write the same thought: a subject, a proper verb tense, \"is\" and \"are\", \"a\" and \"the\", plurals, and questions written as questions. Swapping a few words is not enough: the Singlish sentence pattern must go. Add full stops, commas and question marks.",
         "3. Leave out Singlish particles and interjections: lah, leh, lor, meh, sia, hor, mah, liao, ah, eh, wah, aiyah, aiyo, alamak, walao.",
         "4. Replace Singlish, Malay and Hokkien slang with its plain English meaning: \"paiseh\" becomes \"sorry\", \"makan\" becomes \"eat\", \"tabao\" becomes \"take away\", \"chope\" becomes \"reserve\", \"sian\" becomes \"bored\" or \"tired\", \"shiok\" becomes \"great\", \"can or not\" becomes an ordinary question.",
@@ -81,6 +81,7 @@ public enum Prompt {
         "6. Keep the meaning, every fact and how casual or formal the speaker was. Do not add anything and do not make a friendly message stiff.",
         "Example. Transcript: \"eh bro tomorrow can meet or not i very sian today lah later we go makan at the kopitiam near my house can paiseh ah i reply so late\". Final: \"Bro, can we meet tomorrow? I'm very tired today. Let's go and eat at the kopitiam near my house later. Sorry for replying so late.\"",
         "Example. Transcript: \"kor kor say he will fetch ah ma at six then we all go eat laksa lah 她说她不要吃辣的 lor\". Final: \"Kor Kor said he will fetch Ah Ma at six, then we will all go and eat laksa. 她说她不要吃辣的。\"",
+        "Example. Transcript: \"今天有三件事 number one 预算还没批 number two timeline 要改 number three 谁来 follow up 还没定 lor\". Final: \"今天有三件事：\\n1. 预算还没批\\n2. Timeline 要改\\n3. 谁来 follow up 还没定\"",
         "The \"transcript\" field still keeps the Singlish exactly as spoken."
     ]
 
