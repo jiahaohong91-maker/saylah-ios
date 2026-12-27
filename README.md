@@ -390,6 +390,7 @@ https://huggingface.co/datasets/CAiRE/ASCEND; they are fetched when the test
 runs and are not stored here.
 
 Chinese word list derived from jieba (MIT) with pinyin from pypinyin (MIT).
+See `Tools/build_pinyin_db.py`.
 
 The keyboard's list of everyday English words (`Keyboard/Resources/words-en.txt`)
 is adapted from the English 1-gram list in
@@ -398,7 +399,6 @@ Google Books Ngram Corpus and licensed under Creative Commons Attribution 3.0
 Unported (https://creativecommons.org/licenses/by/3.0/). Changes made: put in
 small letters, with the counts, two-letter non-words, Roman numerals and rude
 words removed.
-See `Tools/build_pinyin_db.py`.
 
 Recording inside the keyboard (`Keyboard/WebAudioCapture.swift`) is adapted
 from ios-keyboard-dictation by Stephan Cilliers (MIT),
