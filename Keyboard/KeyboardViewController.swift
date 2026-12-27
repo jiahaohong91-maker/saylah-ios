@@ -65,6 +65,8 @@ final class KeyboardViewController: UIInputViewController {
     private var undoUntil = Date.distantPast
     private var shownNote = ""
     private var noteUntil = Date.distantPast
+    /// Until then, the note is shown in place of word suggestions: it says something that must not be missed.
+    private var noteFirstUntil = Date.distantPast
 
     private var pollTimer: Timer?
     private var deleteTimer: Timer?
@@ -792,6 +794,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func typeCharacter(_ c: String) {
+        // Typing brings the word suggestions back at once.
+        noteFirstUntil = Date.distantPast
         let started = ProcessInfo.processInfo.systemUptime
         typeCharacterNow(c)
         let took = (ProcessInfo.processInfo.systemUptime - started) * 1000
@@ -1504,7 +1508,7 @@ final class KeyboardViewController: UIInputViewController {
         if let problem = held.problem {
             KeyboardViewController.forgetHeld()
             heldWaiting = false
-            flash("What you said before the keyboard closed could not be written up. " + problem, seconds: 7)
+            flash("What you said before the keyboard closed could not be written up. " + problem, seconds: 7, first: true)
             return
         }
         guard let last = Bridge.readLast(), last.at >= held.at.timeIntervalSince1970 else {
@@ -1533,7 +1537,7 @@ final class KeyboardViewController: UIInputViewController {
             flash("Typed what you said before the keyboard closed.", seconds: 4)
         } else {
             // Somewhere else, or long after: never type into a place the words were not meant for.
-            flash("What you said before the keyboard closed is under Last.", seconds: 7)
+            flash("What you said before the keyboard closed is under Last.", seconds: 7, first: true)
         }
     }
 
@@ -1677,9 +1681,11 @@ final class KeyboardViewController: UIInputViewController {
         refreshStatus()
     }
 
-    private func flash(_ text: String, seconds: Double = 3) {
+    /// `first` puts the note in place of the word suggestions for as long as it shows.
+    private func flash(_ text: String, seconds: Double = 3, first: Bool = false) {
         shownNote = text
         noteUntil = Date().addingTimeInterval(seconds)
+        noteFirstUntil = first ? noteUntil : Date.distantPast
         refreshStatus()
     }
 
@@ -1740,8 +1746,11 @@ final class KeyboardViewController: UIInputViewController {
         micButton.setImage(UIImage(systemName: listening ? "stop.fill" : "mic.fill"), for: .normal)
         micButton.accessibilityLabel = listening ? "Stop dictation" : "Dictate"
         let active = listening || busy
-        if active != dictationActive {
-            dictationActive = active
+        // The status line comes before word suggestions while dictating, and for a note that must be seen.
+        let now = Date()
+        let statusFirst = active || (now < noteFirstUntil && now < noteUntil)
+        if statusFirst != dictationActive {
+            dictationActive = statusFirst
             refreshCandidates()
         }
         if pinyin.isEmpty && (suggestions.isEmpty || dictationActive) {

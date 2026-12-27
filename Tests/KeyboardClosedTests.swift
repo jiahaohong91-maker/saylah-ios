@@ -166,6 +166,7 @@ final class KeyboardClosedTests: XCTestCase {
         await waitUntil("the keyboard says where the words are") { rig.status.hasSuffix("is under Last.") }
         XCTAssertEqual(other.text, "A message to someone else", "nothing is typed where it was not meant to go")
         XCTAssertEqual(rig.field.text, "")
+        XCTAssertFalse(rig.keyboard.statusLabel.isHidden, "the note shows in place of word suggestions for the draft")
         XCTAssertFalse(rig.keyboard.lastButton.isHidden, "one tap on Last types it")
         rig.keyboard.lastButton.sendActions(for: .touchUpInside)
         XCTAssertEqual(other.text, "A message to someone else" + typed)
