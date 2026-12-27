@@ -51,6 +51,15 @@ final class FakeMicrophone: KeyboardAudioSource {
         timer = nil
         onEnded?("stopped")
     }
+
+    /// The recording ends by itself, as when another app takes the microphone.
+    func interrupt() {
+        guard isCapturing else { return }
+        isCapturing = false
+        timer?.invalidate()
+        timer = nil
+        onEnded?("interrupted: audio-session-interrupted")
+    }
 }
 
 /// The mic button recording inside the keyboard, with no trip to the app.

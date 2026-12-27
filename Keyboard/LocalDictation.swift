@@ -66,6 +66,10 @@ final class LocalDictation {
     /// A keyboard has far less memory than an app, so its recordings are shorter.
     static let longestSeconds = 120.0
 
+    /// The dictation whose recording ended by itself, before stop was tapped.
+    private var cutShort = 0
+    static let cutShortNote = "The microphone was interrupted, so this is what was heard up to then."
+
     private let source: KeyboardAudioSource
     private var pcm = Data()
     private var style = "neutral"
@@ -117,16 +121,20 @@ final class LocalDictation {
                 giveUp("That was too short. Tap the mic, speak, then tap again.", micUnavailable: false)
                 return
             }
-            phase = .writing
-            let current = job
-            let audio = pcm
-            pcm = Data()
-            let live = caption
-            caption = nil
-            Task { await self.transcribe(audio, live: live, job: current) }
+            writeUpWhatWasHeard()
         case .idle, .writing:
             break
         }
+    }
+
+    private func writeUpWhatWasHeard() {
+        phase = .writing
+        let current = job
+        let audio = pcm
+        pcm = Data()
+        let live = caption
+        caption = nil
+        Task { await self.transcribe(audio, live: live, job: current) }
     }
 
     /// Drops the recording without sending anything.
@@ -220,7 +228,15 @@ final class LocalDictation {
             giveUp(denied ? "SayLah may not use the microphone yet. Open the SayLah app once to allow it."
                           : "The microphone did not start here.", micUnavailable: true)
         case .listening:
-            giveUp("The recording was interrupted.", micUnavailable: false)
+            startTimer?.invalidate()
+            if seconds < 0.4 {
+                giveUp("The recording was interrupted.", micUnavailable: false)
+                return
+            }
+            // Another app took the microphone, or the recorder stopped by itself.
+            // What was said up to then is still written up, not thrown away.
+            cutShort = job
+            writeUpWhatWasHeard()
         case .idle, .writing:
             break
         }
@@ -314,7 +330,7 @@ final class LocalDictation {
             }
             let out = keep(transcript: transcript, finalText: finalText, model: r.model, truncated: r.truncated)
             // The words are as heard when the tidy-up could not be done: say so, and why.
-            var note = ""
+            var note = cutShort == current ? LocalDictation.cutShortNote : ""
             if !r.tidied {
                 switch r.listener {
                 case .liveText: note = (typedEarly != nil ? "Kept the live text. " : "Typed the live text. ") + r.problem

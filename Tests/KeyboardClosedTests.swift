@@ -208,6 +208,38 @@ final class KeyboardClosedTests: XCTestCase {
         XCTAssertEqual(rig.keyboard.rowsStack.alpha, 1, "and the keys are back")
     }
 
+    func testAnInterruptedRecordingKeepsWhatWasSaid() async throws {
+        guard ready else { return }
+        let mic = FakeMicrophone()
+        let rig = makeRig(mic, gemini: SlowGemini(seconds: 0.4))
+        defer { close(rig) }
+
+        // Another app takes the microphone mid-sentence. The keyboard itself stays open.
+        rig.tapMic()
+        await pause(0.8)
+        mic.interrupt()
+        XCTAssertEqual(rig.status, "Writing…", "what was heard is written up, not thrown away")
+        await waitUntil("the words are typed") { !rig.field.text.isEmpty }
+        XCTAssertEqual(rig.field.text, typed)
+        XCTAssertEqual(rig.status, LocalDictation.cutShortNote, "and the keyboard says why it stopped")
+        XCTAssertNil(KeyboardViewController.held)
+
+        // Interrupted before a word could be said: nothing to keep.
+        rig.field.text = ""
+        rig.tapMic()
+        mic.interrupt()
+        XCTAssertEqual(rig.status, "The recording was interrupted.")
+        await pause(0.6)
+        XCTAssertEqual(rig.field.text, "")
+
+        // The next dictation says nothing about an interruption.
+        rig.tapMic()
+        await pause(0.8)
+        rig.tapMic()
+        await waitUntil("the words are typed") { !rig.field.text.isEmpty }
+        XCTAssertEqual(rig.status, "Typed")
+    }
+
     func testAWriteUpThatFailsIsReportedWhenTheKeyboardIsBack() async throws {
         guard ready else { return }
         let mic = FakeMicrophone()
