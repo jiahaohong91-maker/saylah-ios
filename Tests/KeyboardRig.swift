@@ -78,6 +78,8 @@ final class KeyboardRig {
         w.overrideUserInterfaceStyle = dark ? .dark : .light
         window = w
 
+        // Nothing is left over from a keyboard an earlier test closed mid-dictation.
+        KeyboardViewController.forgetHeld()
         keyboard.defaults = UserDefaults(suiteName: suite) ?? UserDefaults.standard
         keyboard.proxyOverride = field
         keyboard.fullAccessOverride = true
@@ -97,8 +99,10 @@ final class KeyboardRig {
     }
 
     func close() {
-        keyboard.beginAppearanceTransition(false, animated: false)
-        keyboard.endAppearanceTransition()
+        // A test that ends while the keyboard listens sends nothing and keeps nothing.
+        keyboard.dropDictation()
+        hide()
+        KeyboardViewController.forgetHeld()
         keyboard.view.removeFromSuperview()
         Bridge.overrideDirectory = nil
         Bridge.signalPrefixOverride = nil
@@ -182,6 +186,18 @@ final class KeyboardRig {
         for c in characters {
             tap(.char(String(c)), file: file, line: line)
         }
+    }
+
+    /// The keyboard goes out of sight, as when a chat is scrolled or the text field is left.
+    func hide() {
+        keyboard.beginAppearanceTransition(false, animated: false)
+        keyboard.endAppearanceTransition()
+    }
+
+    /// The keyboard comes back, as when the text field is tapped again.
+    func show() {
+        keyboard.beginAppearanceTransition(true, animated: false)
+        keyboard.endAppearanceTransition()
     }
 
     func tapMic() {

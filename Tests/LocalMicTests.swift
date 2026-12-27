@@ -185,10 +185,12 @@ final class LocalMicTests: XCTestCase {
 
         rig.tapMic()
         XCTAssertTrue(mic.isCapturing)
-        rig.keyboard.beginAppearanceTransition(false, animated: false)
-        rig.keyboard.endAppearanceTransition()
+        rig.hide()
         XCTAssertFalse(mic.isCapturing, "nothing is recorded once the keyboard is out of sight")
+        XCTAssertNil(KeyboardViewController.held, "a recording too short to hold any words is dropped")
+        try await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertEqual(rig.field.text, "", "and nothing is sent or typed")
+        XCTAssertTrue(Kit.drain().isEmpty)
     }
 
     func testMicFallsBackToTheAppWhenRecordingIsRefused() {

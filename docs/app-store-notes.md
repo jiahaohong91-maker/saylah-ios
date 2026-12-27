@@ -22,7 +22,8 @@ This is practical guidance, not legal advice.
 > Microphone in the keyboard: recording starts only on a tap of the
 > microphone button, the keyboard shows "Listening" with a red stop button
 > while it runs, iOS shows its microphone indicator, and recording stops by
-> itself if the keyboard is dismissed. The setting "Record inside the
+> itself if the keyboard is dismissed (what was said up to then is written
+> up and typed when the keyboard is back, so a scroll does not lose it). The setting "Record inside the
 > keyboard" turns this off; the app then does the recording. While it
 > records, the keyboard also streams the sound to Gemini so the words can be
 > shown as the user speaks ("Live text while I speak", which can be switched

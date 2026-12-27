@@ -96,6 +96,33 @@ final class KeyboardViewController: UIInputViewController {
     static let holdSeconds = 0.5
     /// The most recent dictation, for the Last button.
     private var lastDictation: Bridge.Last?
+
+    // A dictation the keyboard closed on (see `holdDictation`).
+    /// What was being heard or written up when the keyboard went out of sight.
+    /// Kept in memory only, and only until the keyboard is back.
+    struct HeldDictation {
+        var at = Date()
+        /// What sat before the cursor, to tell whether the keyboard is back in the same place.
+        var before = ""
+        var document: UUID?
+        /// Why it could not be written up, if it could not.
+        var problem: String?
+    }
+    /// Shared by every keyboard in this process: iOS may make a new one each time the keyboard shows.
+    static var held: HeldDictation?
+    /// Asks iOS to let the write-up finish after the keyboard has closed.
+    private static var heldWork: DispatchSemaphore?
+    /// Back in the same place within this long, the words are typed without asking.
+    static let heldTypeSeconds = 180.0
+    /// The held dictation is still being written up.
+    private var heldWaiting = false
+    /// The keyboard is on screen, and since when.
+    private var showing = false
+    private var shownAt = Date.distantPast
+    /// Where the cursor was when the dictation began. Not read again as the keyboard
+    /// closes: by then the app may already have let go of its text field.
+    private var dictationBefore = ""
+    private var dictationDocument: UUID?
     private var proxy: UITextDocumentProxy { proxyOverride ?? textDocumentProxy }
     private var fullAccess: Bool {
         if let override = fullAccessOverride { return override }
@@ -175,6 +202,8 @@ final class KeyboardViewController: UIInputViewController {
             h.isActive = true
             heightConstraint = h
         }
+        showing = true
+        shownAt = Date()
         fullAccessNow = nil
         loadConfig()
         loadTypingTimes()
@@ -190,6 +219,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        settleHeld()
         releaseEdgeTouches()
         // Load the dictionaries now, not on the first key.
         if config.keyHaptics && fullAccess { tapFeedback.prepare() }
@@ -247,8 +277,33 @@ final class KeyboardViewController: UIInputViewController {
         deleteTimer?.invalidate()
         deleteTimer = nil
         preview.isHidden = true
-        // Never keep recording once the keyboard is out of sight.
+        showing = false
+        startedByPress = false
+        // The microphone never stays on once the keyboard is out of sight. What
+        // was said up to now is not thrown away, though: scrolling a chat closes
+        // the keyboard, and losing a dictation to that is worse than typing it late.
+        if let local = local {
+            switch local.phase {
+            case .starting:
+                local.cancel()
+            case .listening:
+                local.keyboardGone = true
+                local.stop()
+                // Too short a recording is dropped by `stop` itself.
+                if local.phase == .writing { holdDictation() }
+            case .writing:
+                local.keyboardGone = true
+                holdDictation()
+            case .idle:
+                break
+            }
+        }
+    }
+
+    /// Stops listening and drops what was heard, with nothing sent or kept.
+    func dropDictation() {
         local?.cancel()
+        KeyboardViewController.forgetHeld()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -1252,7 +1307,7 @@ final class KeyboardViewController: UIInputViewController {
         noteUntil = Date.distantPast
         if !styleChosen { style = config.defaultStyle }
         waitingForApp = false
-        local.start(style: style)
+        beginLocal(local)
         startedByPress = true
         signalFeedback()
         refreshStatus()
@@ -1313,7 +1368,7 @@ final class KeyboardViewController: UIInputViewController {
         if !(state.isAlive && state.micReady), let local = prepareLocalMic(config: config) {
             // Record right here, without leaving the app the user is typing in.
             waitingForApp = false
-            local.start(style: style)
+            beginLocal(local)
             signalFeedback()
             refreshStatus()
             return
@@ -1364,8 +1419,18 @@ final class KeyboardViewController: UIInputViewController {
         made.onNote = { [weak self] message in self?.flash(message, seconds: 6) }
         made.onChange = { [weak self] in self?.refreshStatus() }
         made.onLevel = { [weak self, weak made] in self?.meter.level = made?.level ?? 0 }
-        made.onText = { [weak self] text in self?.typeDictation(text) }
+        made.onText = { [weak self] text in
+            KeyboardViewController.heldWorkEnded()
+            self?.dictationFinished(text)
+        }
         made.onProblem = { [weak self] message, micUnavailable in
+            KeyboardViewController.heldWorkEnded()
+            if KeyboardViewController.held != nil {
+                // The keyboard closed on this dictation: say so when it is back.
+                KeyboardViewController.held?.problem = message
+                self?.settleHeld()
+                return
+            }
             guard let self = self else { return }
             if micUnavailable {
                 self.localMicBroken = true
@@ -1377,6 +1442,99 @@ final class KeyboardViewController: UIInputViewController {
         source.attach(to: root)
         local = made
         return made
+    }
+
+    /// Starts listening inside the keyboard.
+    private func beginLocal(_ local: LocalDictation) {
+        // An older dictation the keyboard closed on stays under Last; this one comes first now.
+        KeyboardViewController.forgetHeld()
+        heldWaiting = false
+        noteDictationPlace()
+        local.start(style: style)
+    }
+
+    private func noteDictationPlace() {
+        dictationBefore = proxy.documentContextBeforeInput ?? ""
+        dictationDocument = proxy.documentIdentifier
+    }
+
+    // MARK: a dictation the keyboard closed on
+
+    /// The keyboard is going out of sight with a dictation unfinished. It is
+    /// written up all the same and typed when the keyboard is back.
+    private func holdDictation() {
+        KeyboardViewController.forgetHeld()
+        KeyboardViewController.held = HeldDictation(at: Date(), before: dictationBefore, document: dictationDocument, problem: nil)
+        // iOS may pause a keyboard that is out of sight; ask for the time to finish.
+        let done = DispatchSemaphore(value: 0)
+        KeyboardViewController.heldWork = done
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Writing up a dictation") { expired in
+            if !expired { _ = done.wait(timeout: .now() + 28) }
+        }
+    }
+
+    private static func heldWorkEnded() {
+        heldWork?.signal()
+        heldWork = nil
+    }
+
+    static func forgetHeld() {
+        held = nil
+        heldWorkEnded()
+    }
+
+    /// A dictation made inside the keyboard is ready to type.
+    private func dictationFinished(_ text: String) {
+        if KeyboardViewController.held != nil {
+            // The keyboard closed on it: it is typed by `settleHeld`, now or when the keyboard is back.
+            settleHeld()
+        } else {
+            typeDictation(text)
+        }
+    }
+
+    /// Types the dictation the keyboard closed on, once it is written up and
+    /// the keyboard is showing again.
+    private func settleHeld() {
+        guard showing, let held = KeyboardViewController.held else {
+            if KeyboardViewController.held == nil { heldWaiting = false }
+            return
+        }
+        let age = Date().timeIntervalSince(held.at)
+        if let problem = held.problem {
+            KeyboardViewController.forgetHeld()
+            heldWaiting = false
+            flash("What you said before the keyboard closed could not be written up. " + problem, seconds: 7)
+            return
+        }
+        guard let last = Bridge.readLast(), last.at >= held.at.timeIntervalSince1970 else {
+            // Still being written up. A write-up never takes this long, so stop waiting.
+            if age > 120 && local?.phase != .writing {
+                KeyboardViewController.forgetHeld()
+                heldWaiting = false
+            } else if !heldWaiting {
+                heldWaiting = true
+                refreshStatus()
+            }
+            return
+        }
+        // Straight after the keyboard appears, the app may not have said yet what is in its text field.
+        guard Date().timeIntervalSince(shownAt) >= 0.3 else {
+            heldWaiting = true
+            return
+        }
+        KeyboardViewController.forgetHeld()
+        heldWaiting = false
+        lastDictation = last
+        let sameDocument = held.document != nil && held.document == proxy.documentIdentifier
+        let samePlace = sameDocument || (proxy.documentContextBeforeInput ?? "") == held.before
+        if age <= KeyboardViewController.heldTypeSeconds && samePlace {
+            typeDictation(last.text)
+            flash("Typed what you said before the keyboard closed.", seconds: 4)
+        } else {
+            // Somewhere else, or long after: never type into a place the words were not meant for.
+            flash("What you said before the keyboard closed is under Last.", seconds: 7)
+        }
     }
 
     /// A firmer tap than a key press, when listening starts or stops.
@@ -1506,6 +1664,7 @@ final class KeyboardViewController: UIInputViewController {
             defaults.set(result.id, forKey: "lastResultID")
             typeDictation(result.text)
         }
+        if KeyboardViewController.held != nil || heldWaiting { settleHeld() }
         refreshStatus()
     }
 
@@ -1540,7 +1699,7 @@ final class KeyboardViewController: UIInputViewController {
             listening = true
             listeningSince = local?.startedAt
             loudness = local?.level ?? 0
-        } else if here == .writing {
+        } else if here == .writing || heldWaiting {
             text = "Writing…"
             busy = true
         } else if here == .starting {

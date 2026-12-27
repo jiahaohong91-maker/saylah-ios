@@ -90,7 +90,9 @@ without Full Access.
 
 SayLah uses the microphone only after you tap a microphone button, in the
 app or on the keyboard. A recording made on the keyboard stops by itself if
-the keyboard is dismissed. If you record through the app and turn on "Keep
+the keyboard is dismissed. What you had said up to then is still written up,
+the same way as when you tap stop, so that it is not lost; tap Cancel first
+if you want it thrown away instead. If you record through the app and turn on "Keep
 the microphone ready", iOS shows its orange microphone indicator during that
 time; nothing is recorded or sent until you tap the microphone.
 

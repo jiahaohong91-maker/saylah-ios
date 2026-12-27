@@ -58,6 +58,11 @@ final class LocalDictation {
     var onLevel: (() -> Void)?
     private var lastLevelAt = Date.distantPast
 
+    /// The keyboard went out of sight during this dictation. Nothing can be
+    /// typed then, so the live text is not typed early: the finished text is
+    /// kept and typed when the keyboard is back.
+    var keyboardGone = false
+
     /// A keyboard has far less memory than an app, so its recordings are shorter.
     static let longestSeconds = 120.0
 
@@ -85,6 +90,7 @@ final class LocalDictation {
         pcm = Data()
         job += 1
         tidying = false
+        keyboardGone = false
         startLiveText()
         phase = .starting
         if source.isReady { source.start() }
@@ -270,7 +276,7 @@ final class LocalDictation {
             guard let self = self, self.job == current else { return heard }
             self.liveText = heard
             self.onLive?()
-            if s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing {
+            if s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing, !self.keyboardGone {
                 let out = spaced(heard)
                 self.early = (current, out)
                 self.tidying = true
