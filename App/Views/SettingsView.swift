@@ -113,12 +113,15 @@ struct SettingsView: View {
                     Picker("Style when not chosen on the keyboard", selection: model.binding(\.defaultStyle)) {
                         ForEach(WritingStyle.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    Toggle("In Work style, turn Singlish into standard English", isOn: model.binding(\.workStandardEnglish))
+                    Picker("Singlish in what is typed", selection: model.binding(\.singlish)) {
+                        ForEach(SinglishWriting.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .accessibilityIdentifier("settings-singlish")
                     Toggle("Add a space after each dictation", isOn: model.binding(\.trailingSpace))
                 } header: {
                     Text("Writing")
                 } footer: {
-                    Text("Exact words changes nothing. Clean up removes fillers and adds paragraphs and lists. Shorten also tightens rambling, and never drops facts, numbers, names or requests. Mandarin is never translated.")
+                    Text("Exact words changes nothing but the Singlish, if that is set to plain English. Clean up removes fillers and adds paragraphs and lists. Shorten also tightens rambling, and never drops facts, numbers, names or requests. Plain English drops lah, lor and the like, and writes Singlish wording as standard English; names, dishes and places are kept. Mandarin is never translated.")
                 }
 
                 Section {

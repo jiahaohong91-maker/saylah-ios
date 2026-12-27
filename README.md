@@ -144,6 +144,17 @@ section), but that has not run on a real iPhone.
 
 ## Singlish words
 
+Singlish is always *understood*. Whether it is *typed* is a setting (Settings
+> Writing > Singlish in what is typed), and the default is plain English
+everywhere: "eh tomorrow can or not lah, I very sian" is typed as "Can we meet
+tomorrow? I'm very tired." Particles are dropped, Singlish grammar becomes
+standard grammar and slang becomes its plain meaning. Names, what people are
+called (Kor Kor, Ah Ma), dishes and places are kept, and Mandarin is never
+translated. The other choices are plain English in Work style only, or keep
+it as spoken. The word-for-word transcript in History always keeps the
+Singlish. Text typed while Gemini cannot be reached is not tidied, so it
+keeps the Singlish too.
+
 `Packages/SayLahCore/Sources/SayLahCore/Singlish.swift` lists about 55
 everyday Singlish words with the spelling SayLah types and the other
 spellings people use. Gemini is given the list with every dictation, and the
@@ -343,7 +354,7 @@ is what SayLah's keyboard does and does not do.
 |---|---|
 | Letters, numbers, symbols, shift, caps lock (double tap) | No swipe typing |
 | Capital letter at the start of a sentence | Suggestions come from the iOS spelling dictionary: completions and corrections for the word being typed, but no next-word prediction |
-| Double space types a full stop | Auto-correction is more cautious than Apple's, so Singlish and names are left alone |
+| Double space types a full stop | Auto-correction fixes swapped letters, neighbouring keys and missed vowels ("nkw" becomes "now"), leaves short forms (tmr, pls) and Singlish alone, and knows local names (Singlish, Tampines). It does not use the sentence so far, as Apple's does |
 | Auto-correction, with delete to undo it | No long-press accents or alternate characters yet |
 | A suggestion bar while typing | Emoji and stickers: tap the globe key to reach Apple's |
 | Your iPhone's text replacements | Chinese is pinyin with Simplified characters. It writes out whole sentences by word frequency, with no sense of grammar, so long sentences need more corrections than on Apple's keyboard. No handwriting, stroke or Traditional yet |

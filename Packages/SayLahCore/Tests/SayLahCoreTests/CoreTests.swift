@@ -75,20 +75,56 @@ final class PromptTests: XCTestCase {
         a.chineseScript = .pinyin
         let ta = Prompt.systemInstruction(a)
         XCTAssertTrue(ta.contains("identical to the \"transcript\""))
+        XCTAssertFalse(ta.contains(Prompt.plainEnglishRule), "Singlish is kept unless plain English is asked for")
+        XCTAssertFalse(Prompt.systemInstruction(Prompt.Options()).contains(Prompt.plainEnglishRule))
+
+        // Plain English reaches every way of writing: exact words, chat, and notes.
+        var plain = a
+        plain.plainEnglish = true
+        let exact = Prompt.systemInstruction(plain)
+        XCTAssertTrue(exact.contains("with one change only"))
+        XCTAssertTrue(exact.contains(Prompt.plainEnglishRule))
+        XCTAssertFalse(exact.contains("must be identical"))
+        plain.level = .clean
+        let chat = Prompt.systemInstruction(plain)
+        XCTAssertTrue(chat.contains(Prompt.plainEnglishRule))
+        XCTAssertFalse(chat.contains("including Singlish particles"), "chat style no longer asks for the Singlish to be kept")
+        var keepChat = a
+        keepChat.level = .clean
+        XCTAssertTrue(Prompt.systemInstruction(keepChat).contains("including Singlish particles"))
+        plain.note = true
+        XCTAssertTrue(Prompt.systemInstruction(plain).contains(Prompt.plainEnglishRule))
+        XCTAssertTrue(Prompt.plainEnglishRule.contains("Kor Kor"), "names and what people are called are kept")
+        XCTAssertTrue(Prompt.plainEnglishRule.contains("never translate"), "Mandarin is left alone")
+
+        // The setting: plain English everywhere unless the user chooses otherwise.
+        var settings = AppSettings()
+        XCTAssertEqual(settings.singlish, .plain)
+        XCTAssertTrue(settings.writesPlainEnglish(in: .casual))
+        settings.singlish = .workOnly
+        XCTAssertTrue(settings.writesPlainEnglish(in: .work))
+        XCTAssertFalse(settings.writesPlainEnglish(in: .neutral))
+        settings.singlish = .keep
+        XCTAssertFalse(settings.writesPlainEnglish(in: .work))
+        let saved = try? JSONDecoder().decode(AppSettings.self, from: Data("{\"workStandardEnglish\":false}".utf8))
+        XCTAssertEqual(saved?.singlish, .plain, "settings saved before this choice existed get the new default")
+        let round = try? JSONDecoder().decode(AppSettings.self, from: (try? JSONEncoder().encode(settings)) ?? Data())
+        XCTAssertEqual(round?.singlish, .keep)
         XCTAssertTrue(ta.contains("pinyin"))
         XCTAssertFalse(ta.contains("numbered list"))
 
         var b = Prompt.Options()
         b.level = .condense
         b.style = .work
-        b.workStandardEnglish = true
+        b.plainEnglish = true
         b.condenseMinWords = 80
         b.profile = "Sales\nmanager"
         b.corrections = [Correction(heard: "Davy", meant: "Devi", note: "a name"), Correction(meant: "")]
         let tb = Prompt.systemInstruction(b)
         XCTAssertTrue(tb.contains("longer than about 80 words"))
         XCTAssertTrue(tb.contains("tighten lightly"))
-        XCTAssertTrue(tb.contains("standard English"))
+        XCTAssertTrue(tb.contains(Prompt.plainEnglishRule))
+        XCTAssertTrue(tb.contains("Keep Singlish particles and grammar exactly as spoken"), "the transcript is still word for word")
         XCTAssertTrue(tb.contains("\"Devi\" (a name), which has been misheard as \"Davy\""))
         XCTAssertTrue(tb.contains("Sales manager"))
 

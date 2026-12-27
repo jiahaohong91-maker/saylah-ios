@@ -237,7 +237,7 @@ final class LocalDictation {
         o.profile = s.profile
         o.corrections = pack.corrections
         o.condenseMinWords = s.condenseMinWords
-        o.workStandardEnglish = s.workStandardEnglish
+        o.plainEnglish = s.writesPlainEnglish(in: o.style)
         let system = Prompt.systemInstruction(o)
         let length = (Double(audio.count) / (WebAudioCapture.sampleRate * 2) * 10).rounded() / 10
         let wav = Wav.encode(pcm16: audio)

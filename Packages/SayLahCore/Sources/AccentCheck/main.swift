@@ -118,6 +118,14 @@ if environment["SAYLAH_SHAPES"] == "1" {
         var said: String
         var wants: String
         var check: (String) -> Bool
+        /// Singlish written as plain English (the app's default), or kept as spoken.
+        var plain = true
+        var style: WritingStyle = .neutral
+    }
+    /// Whole words only, so that "lah" is not found inside another word.
+    func hasWord(_ text: String, _ words: [String]) -> Bool {
+        let found = Set(text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
+        return words.contains { found.contains($0) }
     }
     func lines(_ text: String) -> [String] {
         text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -158,7 +166,25 @@ if environment["SAYLAH_SHAPES"] == "1" {
         Shape(name: "A short plain message", level: .clean,
               said: "can you send me the file later thanks",
               wants: "one line with a capital letter, not turned into a list or paragraphs",
-              check: { !$0.contains("\n") && !numbered($0, 1) && $0.lowercased().contains("file") && ($0.first?.isUppercase ?? false) })
+              check: { !$0.contains("\n") && !numbered($0, 1) && $0.lowercased().contains("file") && ($0.first?.isUppercase ?? false) }),
+        Shape(name: "Singlish chat, written as plain English", level: .clean,
+              said: "eh bro tomorrow can meet or not i very sian today lah later we go makan at the kopitiam near my house can paiseh ah i reply so late",
+              wants: "no lah, sian, makan or paiseh; still about meeting tomorrow",
+              check: { !hasWord($0, ["lah", "sian", "makan", "paiseh", "eh", "ah"]) && !$0.lowercased().contains("can or not") && $0.lowercased().contains("tomorrow") },
+              style: .casual),
+        Shape(name: "Exact words, but in plain English", level: .verbatim,
+              said: "wah the queue damn long sia i wait half an hour already then they say sold out liao",
+              wants: "no wah, sia or liao; still half an hour and sold out",
+              check: { !hasWord($0, ["wah", "sia", "liao"]) && $0.lowercased().contains("half an hour") && $0.lowercased().contains("sold out") }),
+        Shape(name: "Plain English keeps names, dishes and Mandarin", level: .clean,
+              said: "kor kor say he will fetch ah ma at six then we all go eat laksa lah 她说她不要吃辣的 lor",
+              wants: "Kor Kor, Ah Ma, laksa and the Mandarin kept; no lah or lor",
+              check: { $0.contains("Kor Kor") && $0.contains("Ah Ma") && $0.lowercased().contains("laksa") && $0.contains("不要") && !hasWord($0, ["lah", "lor"]) }),
+        Shape(name: "Singlish kept when the setting says so", level: .clean,
+              said: "eh tomorrow can or not lah i very sian today",
+              wants: "lah and sian still there",
+              check: { hasWord($0, ["lah"]) && hasWord($0, ["sian"]) },
+              plain: false, style: .casual)
     ]
     let tidyModels = named.isEmpty ? ModelPlan.tidyOrder(defaults, limits: ModelLimits()) : named
     let shapeClient = GeminiClient()
@@ -169,7 +195,8 @@ if environment["SAYLAH_SHAPES"] == "1" {
     for shape in shapes {
         var options = Prompt.Options()
         options.level = shape.level
-        options.style = .neutral
+        options.style = shape.style
+        options.plainEnglish = shape.plain
         options.corrections = [Correction(meant: "Devi")]
         say("\(shape.name)")
         say("  given:  \(shape.said)")

@@ -6,7 +6,11 @@ name: Layout test
 # languages, a change of mind and a short message go through the app's own
 # instructions to the Flash-Lite models, and the results are shown.
 #
-# Needs the repository secret GEMINI_API_KEY. Six small text requests.
+# It also checks that Singlish comes out as plain English when the app is set
+# that way (its default), with names, dishes and Mandarin kept, and that it is
+# kept when the setting says so.
+#
+# Needs the repository secret GEMINI_API_KEY. Ten small text requests.
 on:
   workflow_dispatch:
     inputs:

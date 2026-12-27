@@ -74,8 +74,52 @@ final class EnglishHelper {
         "sori", "oso", "abit", "u", "ur", "wat", "wad", "dat", "dis", "den", "tat", "hav", "pic", "pics", "info", "app",
         "wifi", "ig", "tele", "aka", "etc", "eg", "ie", "coe", "erp", "ntuc", "kpi", "roi", "eod", "cob", "wip", "tba",
         "poc", "sop", "sku", "pov", "kiv", "faq", "diy", "atm", "usd", "ceo", "cfo", "coo", "qa", "ui", "ux", "api",
-        "ai", "cna", "ns", "nus", "ntu", "smu", "sia", "uob", "ocbc", "posb", "dbs", "paynow", "grab", "gojek"
+        "ai", "cna", "ns", "nus", "ntu", "smu", "sia", "uob", "ocbc", "posb", "dbs", "grab", "gojek",
+        "thks", "thnks", "thnx", "thx", "pls", "plss", "ppl", "pple", "msg", "msgs", "mths", "hrs", "wks", "yrs", "nxt",
+        "wknd", "bday", "tmr", "tmrw", "sry", "srsly", "rmb", "bcz", "btwn", "shd", "shld", "cld", "wld", "hv", "hvnt",
+        "frm", "wth", "tgt", "nvr", "nvm", "ltr", "lmk", "cfm", "btw", "brb", "gtg", "tbh", "ngl", "irl", "tbc", "tbd"
     ]
+
+    /// Names with capitals of their own, which the dictionary does not know or
+    /// would turn into something else. Typed in small letters, or with a slip
+    /// or two, they come out as written here.
+    static let properNames: [String: String] = {
+        let names = [
+            "Singlish", "Singapore", "Singaporean", "WhatsApp", "PayNow", "Shopee", "Lazada", "TikTok", "Carousell",
+            "Changi", "Sentosa", "Jurong", "Tampines", "Bedok", "Yishun", "Woodlands", "Punggol", "Sengkang", "Bishan",
+            "Hougang", "Serangoon", "Clementi", "Queenstown", "Somerset", "Novena", "Geylang", "Katong",
+            "Kallang", "Bugis", "Johor", "Malaysia", "Hokkien", "Teochew", "Cantonese", "Hainanese", "Peranakan"
+        ]
+        return Dictionary(uniqueKeysWithValues: names.map { ($0.lowercased(), $0) })
+    }()
+
+    /// The only four-letter words a word with no vowel is turned into.
+    static let commonFour: Set<String> = [
+        "that", "with", "have", "this", "will", "your", "from", "they", "know", "want", "been", "good", "much", "some",
+        "time", "very", "when", "come", "here", "just", "like", "long", "make", "many", "more", "only", "over", "such",
+        "take", "than", "them", "well", "were", "what", "need", "back", "also", "then", "into", "call", "work", "home",
+        "done", "sure", "next", "last", "week", "send", "sent", "soon"
+    ]
+
+    /// A short word with no vowel is normally a short form typed on purpose
+    /// (tmr, pls, thx). The exception is one whose vowel was missed for the
+    /// key beside it: "nkw" for "now", "thr" for "the", "wjth" for "with".
+    /// Returns the everyday word, when exactly one fits.
+    static func vowelSlip(_ lower: String) -> String? {
+        let letters = Array(lower)
+        guard letters.count == 3 || letters.count == 4 else { return nil }
+        let everyday = letters.count == 3 ? commonThree : commonFour
+        var found: Set<String> = []
+        for (i, letter) in letters.enumerated() {
+            for vowel in "aeiou" where areNeighbours(letter, vowel) {
+                var changed = letters
+                changed[i] = vowel
+                let word = String(changed)
+                if everyday.contains(word) { found.insert(word) }
+            }
+        }
+        return found.count == 1 ? found.first : nil
+    }
 
     /// The only three-letter words the dictionary's guess is trusted for.
     static let commonThree: Set<String> = [
@@ -234,6 +278,11 @@ final class EnglishHelper {
     private func findCorrection(for word: String, startsSentence: Bool) -> String? {
         let lower = word.lowercased()
         if lower.isEmpty || isKnown(lower) { return nil }
+        // A name with capitals of its own, typed in small letters.
+        if let proper = EnglishHelper.properNames[lower] {
+            let plainlyTyped = word == lower || word == lower.prefix(1).uppercased() + lower.dropFirst()
+            return plainlyTyped && proper != word ? proper : nil
+        }
         if let fixed = EnglishHelper.contractions[lower] {
             let shapedFix = EnglishHelper.shaped(fixed, like: word)
             return shapedFix == word ? nil : shapedFix
@@ -246,9 +295,12 @@ final class EnglishHelper {
         }
         if word.count < 3 { return nil }
         if word.contains("'") || word.contains("\u{2019}") { return nil }
-        // Short forms typed on purpose: a known one, or any word with no vowel (tmr, pls, thx).
+        // Short forms typed on purpose: a known one, or any word with no vowel
+        // (tmr, pls, thx), unless a vowel was plainly missed for the key beside it.
         if EnglishHelper.shorthand.contains(lower) { return nil }
-        if !lower.contains(where: { "aeiouy".contains($0) }) { return nil }
+        if !lower.contains(where: { "aeiouy".contains($0) }) {
+            return EnglishHelper.vowelSlip(lower).map { EnglishHelper.shaped($0, like: word) }
+        }
         let whole = range(of: word)
         let wrong = checker.rangeOfMisspelledWord(in: word, range: whole, startingAt: 0, wrap: false, language: language)
         if wrong.location == NSNotFound { return nil }
@@ -259,6 +311,19 @@ final class EnglishHelper {
             let cost = EnglishHelper.slipCost(lower, plain)
             let score = cost + Double(rank) * 0.1
             if best == nil || score < (best?.score ?? 0) { best = (guess, cost, score) }
+        }
+        // The speaker's own words and local names, which the dictionary does not offer.
+        if lower.count >= 5 {
+            var own: (form: String, cost: Double)?
+            let singleWords = userWords.filter { !$0.contains(" ") && $0.count >= 5 }
+            for form in Array(EnglishHelper.properNames.values) + singleWords where abs(form.count - lower.count) <= 2 {
+                let cost = EnglishHelper.slipCost(lower, form.lowercased())
+                if cost <= 1.3 && cost < (own?.cost ?? .greatestFiniteMagnitude) { own = (form, cost) }
+            }
+            if let own = own, own.cost <= (best?.cost ?? .greatestFiniteMagnitude) {
+                // Its own capitals are kept; a word in small letters follows what was typed.
+                return own.form == own.form.lowercased() ? EnglishHelper.shaped(own.form, like: word) : own.form
+            }
         }
         guard let chosen = best else { return nil }
         if word.count == 3 {

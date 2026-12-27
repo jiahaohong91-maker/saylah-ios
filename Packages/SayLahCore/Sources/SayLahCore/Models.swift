@@ -32,6 +32,25 @@ public enum WritingStyle: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// What happens to Singlish in the text that is typed. The speech is always
+/// understood as Singlish; this is only about how it is written down.
+public enum SinglishWriting: String, Codable, CaseIterable, Sendable {
+    /// Written as spoken.
+    case keep
+    /// Turned into plain English in Work style only.
+    case workOnly
+    /// Turned into plain English in every style.
+    case plain
+
+    public var label: String {
+        switch self {
+        case .keep: return "Keep it as spoken"
+        case .workOnly: return "Plain English in Work style"
+        case .plain: return "Plain English everywhere"
+        }
+    }
+}
+
 public enum ChineseScript: String, Codable, CaseIterable, Sendable {
     case simplified, traditional, pinyin
 
@@ -132,7 +151,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var chineseScript: ChineseScript = .simplified
     public var profile = ""
     public var defaultStyle: WritingStyle = .neutral
+    /// Kept so that settings saved by an older version still load; `singlish` has replaced it.
     public var workStandardEnglish = true
+    public var singlish: SinglishWriting = .plain
     public var useSamples = true
     public var sampleCount = 8
     public var maxSeconds = 240
@@ -166,8 +187,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// Whether Singlish is to be written as plain English in this style.
+    public func writesPlainEnglish(in style: WritingStyle) -> Bool {
+        switch singlish {
+        case .keep: return false
+        case .workOnly: return style == .work
+        case .plain: return true
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case model, backupModel, thinking, tidy, condenseMinWords, chineseScript, profile, defaultStyle, workStandardEnglish
+        case singlish
         case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
         case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
         case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes, liveText, typeLiveFirst, holdToTalk, onDevice
@@ -185,6 +216,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         profile = (try? c.decodeIfPresent(String.self, forKey: .profile)) ?? d.profile
         defaultStyle = (try? c.decodeIfPresent(WritingStyle.self, forKey: .defaultStyle)) ?? d.defaultStyle
         workStandardEnglish = (try? c.decodeIfPresent(Bool.self, forKey: .workStandardEnglish)) ?? d.workStandardEnglish
+        singlish = (try? c.decodeIfPresent(SinglishWriting.self, forKey: .singlish)) ?? d.singlish
         useSamples = (try? c.decodeIfPresent(Bool.self, forKey: .useSamples)) ?? d.useSamples
         sampleCount = (try? c.decodeIfPresent(Int.self, forKey: .sampleCount)) ?? d.sampleCount
         maxSeconds = (try? c.decodeIfPresent(Int.self, forKey: .maxSeconds)) ?? d.maxSeconds

@@ -10,7 +10,8 @@ public enum Prompt {
         public var profile = ""
         public var corrections: [Correction] = []
         public var condenseMinWords = 60
-        public var workStandardEnglish = false
+        /// Write Singlish as plain standard English in the text that is typed.
+        public var plainEnglish = false
         public var numbersAsWords = false
         /// A longer voice note to file away, not a message to type.
         public var note = false
@@ -65,9 +66,20 @@ public enum Prompt {
         }
     }
 
-    static func styleRule(_ s: WritingStyle) -> String {
+    /// How Singlish is written when the speaker wants plain English. The
+    /// speech is still understood as Singlish; only the wording changes.
+    static let plainEnglishRule = "Write the English parts in plain standard English, with as little Singlish as possible. "
+        + "Drop Singlish particles (lah, leh, lor, meh, sia, hor, mah, liao, ah, and \"one\" used for emphasis). "
+        + "Turn Singlish grammar into standard grammar: \"can or not\" becomes an ordinary question, \"I go already\" becomes \"I have gone\", and a missing \"is\", \"the\" or plural is put back. "
+        + "Replace Singlish, Malay and Hokkien slang with its plain English meaning (\"paiseh\" becomes \"sorry\", \"makan\" becomes \"eat\", \"tabao\" becomes \"take away\", \"chope\" becomes \"reserve\", \"sian\" becomes \"bored\" or \"tired\", \"shiok\" becomes \"great\"); an exclamation such as \"alamak\", \"aiyah\" or \"wah lao\" becomes a plain \"oh no\" or is left out. "
+        + "Keep people's names and what the speaker calls them (\"Kor Kor\", \"Ah Ma\"), and the names of dishes, drinks and places (\"kopi\", \"laksa\", \"kopitiam\"). "
+        + "Change nothing else: keep the meaning, every fact and the speaker's tone, and do not make a casual message formal. "
+        + "Do not touch the Mandarin parts and never translate them. The \"transcript\" field still keeps the Singlish exactly as spoken."
+
+    static func styleRule(_ s: WritingStyle, plainEnglish: Bool = false) -> String {
         switch s {
         case .casual:
+            if plainEnglish { return "Tone: casual chat. Keep the speaker's own easy-going voice." }
             return "Tone: casual chat. Keep the speaker's own voice, including Singlish particles (lah, leh, lor, meh, sia, hor, ah) and Singlish phrasing, exactly as said."
         case .work:
             return "Tone: professional but natural, not stiff."
@@ -141,7 +153,12 @@ public enum Prompt {
             lines.append("- If the speaker mentions things to do or follow up, end with a line \"To do\" followed by them as a bulleted list.")
             lines.append("- Remove fillers, false starts and repetition, and apply self-corrections (\"Thursday, no wait, Friday\" becomes \"Friday\").")
             lines.append("- Keep every fact, number, amount, date, time, name, decision and request. Never add anything that was not said, and do not give advice or opinions of your own.")
-            lines.append("- Keep the speaker's own languages: never translate. Singlish wording may be tidied into clear sentences.")
+            if o.plainEnglish {
+                lines.append("- Keep the speaker's own languages: never translate Mandarin into English or English into Mandarin.")
+                lines.append("- \(plainEnglishRule)")
+            } else {
+                lines.append("- Keep the speaker's own languages: never translate. Singlish wording may be tidied into clear sentences.")
+            }
             lines.append("- Plain text only: no markdown bold, headings or code fences.")
             lines.append("")
             lines.append("OUTPUT")
@@ -150,7 +167,12 @@ public enum Prompt {
         }
         switch o.level {
         case .verbatim:
-            lines.append("The \"final\" field must be identical to the \"transcript\" field.")
+            if o.plainEnglish {
+                lines.append("The \"final\" field is the \"transcript\" field with one change only, and is otherwise identical to it:")
+                lines.append("- \(plainEnglishRule)")
+            } else {
+                lines.append("The \"final\" field must be identical to the \"transcript\" field.")
+            }
         case .clean, .condense:
             lines.append("Start from the transcript and make it read like the speaker typed it carefully:")
             lines.append("- Remove fillers and hesitations (um, uh, er, like, you know, 那个, 就是, 然后 when used as filler), stutters and repeated words.")
@@ -164,9 +186,9 @@ public enum Prompt {
                 lines.append("- \(condenseStrength(o.style))")
                 lines.append("- A short or already-clear message must not be shortened at all.")
             }
-            lines.append("- \(styleRule(o.style))")
-            if o.style == .work && o.workStandardEnglish {
-                lines.append("- In the English parts, turn Singlish grammar and particles into clear standard English. Do not touch the Mandarin parts and never translate them.")
+            lines.append("- \(styleRule(o.style, plainEnglish: o.plainEnglish))")
+            if o.plainEnglish {
+                lines.append("- \(plainEnglishRule)")
             }
             lines.append("- Paragraphs: start a new paragraph (blank line between) when the topic changes or after a long pause that ends a thought. Words such as \"on a separate note\", \"another thing\", \"the other thing is\", \"next\", \"also, about ...\" or \"moving on\" mark a new topic, so the sentence they open starts a new paragraph. A short message on one topic stays one paragraph.")
             lines.append("- Lists: when the speaker enumerates (\"there are 3 reasons\", \"first... second...\", \"number one...\", \"a few things\"), write a one-line lead-in followed by a numbered list (\"1. \", \"2. \") if they counted or order matters, otherwise a bulleted list (\"- \"). One item per line.")

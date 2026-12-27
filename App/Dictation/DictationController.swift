@@ -209,7 +209,7 @@ final class DictationController: ObservableObject {
         o.profile = s.profile
         o.corrections = corrections
         o.condenseMinWords = s.condenseMinWords
-        o.workStandardEnglish = s.workStandardEnglish
+        o.plainEnglish = s.writesPlainEnglish(in: style)
         let system = Prompt.systemInstruction(o)
         let wav = Wav.encode(pcm16: pcm)
         let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(), references: refs)

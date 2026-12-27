@@ -284,7 +284,29 @@ final class KeyboardTypingTests: XCTestCase {
         XCTAssertEqual(EnglishHelper.slipCost("helllo", "hello"), 0.6, accuracy: 0.001)
         XCTAssertEqual(EnglishHelper.slipCost("istigator", "instigator"), 1.0, accuracy: 0.001)
 
+        // A vowel missed for the key beside it, in a short word that would otherwise pass as a short form.
+        XCTAssertEqual(EnglishHelper.vowelSlip("nkw"), "now")
+        XCTAssertEqual(EnglishHelper.vowelSlip("thr"), "the")
+        XCTAssertEqual(EnglishHelper.vowelSlip("thst"), "that")
+        XCTAssertEqual(EnglishHelper.vowelSlip("wjth"), "with")
+        XCTAssertNil(EnglishHelper.vowelSlip("bjt"), "but or bit: not guessed")
+        XCTAssertNil(EnglishHelper.vowelSlip("pls"))
+        XCTAssertNil(EnglishHelper.vowelSlip("tmr"))
+        XCTAssertEqual(EnglishHelper.slipCost("sungkish", "singlish"), 1.2, accuracy: 0.001)
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        for word in ["nkw", "thr", "wjth", "thks", "tgt", "cfm"] {
+            rig.type(word)
+            rig.tap(.space)
+        }
+        XCTAssertEqual(rig.field.text, "now the with thks tgt cfm ")
+
         let helper = EnglishHelper(kept: [])
+        XCTAssertEqual(helper.correction(for: "sungkish", startsSentence: false), "Singlish", "a local name the dictionary does not offer")
+        XCTAssertEqual(helper.correction(for: "singlish", startsSentence: false), "Singlish")
+        XCTAssertEqual(helper.correction(for: "tampines", startsSentence: false), "Tampines")
+        XCTAssertNil(helper.correction(for: "Singlish", startsSentence: false))
+        XCTAssertNil(helper.correction(for: "SINGLISH", startsSentence: false), "capitals typed on purpose are left")
         XCTAssertEqual(helper.correction(for: "i'm", startsSentence: false), "I'm")
         XCTAssertEqual(helper.correction(for: "istigator", startsSentence: false), "instigator", "a missing letter in a long word")
         XCTAssertEqual(helper.correction(for: "Taht", startsSentence: true), "That")
