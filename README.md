@@ -354,7 +354,7 @@ is what SayLah's keyboard does and does not do.
 |---|---|
 | Letters, numbers, symbols, shift, caps lock (double tap) | No swipe typing |
 | Capital letter at the start of a sentence | Suggestions come from the iOS spelling dictionary: completions and corrections for the word being typed, but no next-word prediction |
-| Double space types a full stop | Auto-correction fixes swapped letters, neighbouring keys and missed vowels ("nkw" becomes "now"), leaves short forms (tmr, pls) and Singlish alone, and knows local names (Singlish, Tampines). It does not use the sentence so far, as Apple's does |
+| Double space types a full stop | Auto-correction works out which everyday word a slip of the fingers was meant to be: a neighbouring key (even two: "tsje" becomes "take"), swapped letters, a missed or doubled letter, a missed vowel ("jt" becomes "it"). It leaves short forms (tmr, pls) and Singlish alone and knows local names (Singlish, Tampines). It does not use the sentence so far, as Apple's does, so a slip that makes another real word ("form" for "from") is not caught |
 | Auto-correction, with delete to undo it | No long-press accents or alternate characters yet |
 | A suggestion bar while typing | Emoji and stickers: tap the globe key to reach Apple's |
 | Your iPhone's text replacements | Chinese is pinyin with Simplified characters. It writes out whole sentences by word frequency, with no sense of grammar, so long sentences need more corrections than on Apple's keyboard. No handwriting, stroke or Traditional yet |
@@ -390,6 +390,14 @@ https://huggingface.co/datasets/CAiRE/ASCEND; they are fetched when the test
 runs and are not stored here.
 
 Chinese word list derived from jieba (MIT) with pinyin from pypinyin (MIT).
+
+The keyboard's list of everyday English words (`Keyboard/Resources/words-en.txt`)
+is adapted from the English 1-gram list in
+https://github.com/orgtre/google-books-ngram-frequency, which is taken from the
+Google Books Ngram Corpus and licensed under Creative Commons Attribution 3.0
+Unported (https://creativecommons.org/licenses/by/3.0/). Changes made: put in
+small letters, with the counts, two-letter non-words, Roman numerals and rude
+words removed.
 See `Tools/build_pinyin_db.py`.
 
 Recording inside the keyboard (`Keyboard/WebAudioCapture.swift`) is adapted

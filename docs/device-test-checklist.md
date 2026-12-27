@@ -35,6 +35,7 @@ iPhone, and note what happened for any that fail.
 - [ ] Touch o, slide to p and lift: p is typed, and the enlarged letter follows the finger
 - [ ] After fast typing, Keyboard speed shows "Taps between keys" above 0 (iOS only passes a keyboard the touches on something it has drawn; 0 after a lot of fast typing means taps in the gaps are being lost again)
 - [ ] In a chat: "adn", "taht", "nkw", "recieve", "istigator" and "sungkish" are fixed on space (to and, that, now, receive, instigator, Singlish); "tmr", "pls", "thks", "teh" and "lah" are left alone
+- [ ] Type fast and carelessly: "how long does jt tsje to retain car plate ans get issued another one" comes out as "how long does it take to retain car plate and get issued another one"
 - [ ] Dictate "eh tomorrow can meet or not lah, I very sian today": it is typed in plain English with no lah or sian. With Settings > Writing > Singlish set to "Keep it as spoken", the same words keep them
 - [ ] In a browser's search or address bar (which asks for no auto-correction): nothing changes on space, but the fix shows above the keys and a tap applies it
 - [ ] Undo the same correction twice with delete: from then on that word is kept as typed

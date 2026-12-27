@@ -63,7 +63,9 @@ final class EnglishHelper {
         "goign": "going", "nwo": "now", "hwo": "how", "thier": "their", "freind": "friend", "becuase": "because",
         "beacuse": "because", "alot": "a lot", "thankyou": "thank you", "ofcourse": "of course", "aswell": "as well",
         "tommorow": "tomorrow", "tomorow": "tomorrow", "tommorrow": "tomorrow", "untill": "until", "dotn": "don't",
-        "cnat": "can't", "fro": "for", "ot": "to", "fo": "of", "si": "is", "ti": "it"
+        "cnat": "can't", "fro": "for", "ot": "to",
+        "ans": "and", "amd": "and", "anf": "and", "abd": "and", "tge": "the", "tje": "the", "yhe": "the", "rhe": "the",
+        "thw": "the", "pf": "of", "og": "of", "iz": "is", "ut": "it", "iy": "it"
     ]
 
     /// Short forms people type on purpose. They are never "corrected".
@@ -77,7 +79,16 @@ final class EnglishHelper {
         "ai", "cna", "ns", "nus", "ntu", "smu", "sia", "uob", "ocbc", "posb", "dbs", "grab", "gojek",
         "thks", "thnks", "thnx", "thx", "pls", "plss", "ppl", "pple", "msg", "msgs", "mths", "hrs", "wks", "yrs", "nxt",
         "wknd", "bday", "tmr", "tmrw", "sry", "srsly", "rmb", "bcz", "btwn", "shd", "shld", "cld", "wld", "hv", "hvnt",
-        "frm", "wth", "tgt", "nvr", "nvm", "ltr", "lmk", "cfm", "btw", "brb", "gtg", "tbh", "ngl", "irl", "tbc", "tbd"
+        "frm", "wth", "tgt", "nvr", "nvm", "ltr", "lmk", "cfm", "btw", "brb", "gtg", "tbh", "ngl", "irl", "tbc", "tbd",
+        "hr", "mr", "ms", "dr", "st", "hw", "bs", "wd", "cd", "dk", "jk", "jp", "kr", "sg", "kl", "jb", "hk", "bk", "pm",
+        "tv", "pc", "ft", "kg", "km", "cm", "mm", "ml", "lb", "ps", "vs", "nd", "rd", "th", "jr", "sr", "dm", "bf", "gf",
+        "np", "gd", "gg", "gn", "gm", "tq", "bt", "nt", "tt", "fb", "vp", "hq", "rn", "bc", "mb", "gb", "kb", "wk", "yr"
+    ]
+
+    /// The only two-letter words a pair of consonants is turned into.
+    static let commonTwo: Set<String> = [
+        "it", "is", "in", "on", "of", "to", "at", "as", "be", "by", "do", "go", "he", "if", "me", "my", "or", "so",
+        "up", "us", "we", "an", "am", "no"
     ]
 
     /// Names with capitals of their own, which the dictionary does not know or
@@ -103,12 +114,12 @@ final class EnglishHelper {
 
     /// A short word with no vowel is normally a short form typed on purpose
     /// (tmr, pls, thx). The exception is one whose vowel was missed for the
-    /// key beside it: "nkw" for "now", "thr" for "the", "wjth" for "with".
+    /// key beside it: "jt" for "it", "nkw" for "now", "thr" for "the", "wjth" for "with".
     /// Returns the everyday word, when exactly one fits.
     static func vowelSlip(_ lower: String) -> String? {
         let letters = Array(lower)
-        guard letters.count == 3 || letters.count == 4 else { return nil }
-        let everyday = letters.count == 3 ? commonThree : commonFour
+        guard (2...4).contains(letters.count) else { return nil }
+        let everyday = letters.count == 2 ? commonTwo : (letters.count == 3 ? commonThree : commonFour)
         var found: Set<String> = []
         for (i, letter) in letters.enumerated() {
             for vowel in "aeiou" where areNeighbours(letter, vowel) {
@@ -128,6 +139,103 @@ final class EnglishHelper {
         "say", "she", "too", "use", "yes", "yet", "why", "got", "off", "any", "ask", "bad", "big", "buy", "far", "few",
         "job", "lot", "own", "pay", "run", "sit", "try", "win", "had", "man", "men", "end", "eat", "ago", "bit", "car"
     ]
+
+    /// Everyday English words and how common each is: 1 for the most used.
+    /// From the Google Books Ngram list (see the README's credits).
+    static let everyday: [String: Int] = {
+        guard let url = Bundle(for: EnglishHelper.self).url(forResource: "words-en", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var ranks: [String: Int] = [:]
+        ranks.reserveCapacity(10_000)
+        for (i, line) in text.split(separator: "\n").enumerated() where ranks[String(line)] == nil {
+            ranks[String(line)] = i + 1
+        }
+        // The list was counted from books, where the words of a chat are rarer than they are in messages.
+        for word in chatWords {
+            ranks[word] = min(ranks[word] ?? 120, 120)
+        }
+        return ranks
+    }()
+
+    /// Words far commoner in messages than in books.
+    static let chatWords = [
+        "hello", "hi", "hey", "okay", "ok", "yeah", "yes", "thanks", "thank", "sorry", "please", "tomorrow", "today",
+        "tonight", "later", "soon", "meeting", "lunch", "dinner", "call", "message", "email", "phone", "sure", "great",
+        "nice", "cool", "morning", "night", "bye", "welcome", "haha", "weekend", "busy", "free", "late", "early"
+    ]
+
+    /// How much a word's rarity counts against it when choosing between possible corrections.
+    static func rarity(_ rank: Int?) -> Double {
+        log10(Double(rank ?? 30_000) + 9) * 0.12
+    }
+
+    private static let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+
+    private static let neighbourKeys: [Character: [Character]] = {
+        var map: [Character: [Character]] = [:]
+        for a in alphabet {
+            map[a] = alphabet.filter { $0 != a && areNeighbours(a, $0) }
+        }
+        return map
+    }()
+
+    /// The everyday words that `lower` could be a slip of the fingers for,
+    /// each with what that slip costs: a wrong letter (less for the key next
+    /// door), an extra letter, two letters swapped, a letter missed, or two
+    /// neighbouring keys hit instead of the right ones.
+    static func slipCandidates(_ lower: String) -> [String: Double] {
+        let letters = Array(lower)
+        let n = letters.count
+        guard n >= 3, n <= 16, letters.allSatisfy({ neighbourKeys[$0] != nil }) else { return [:] }
+        var found: [String: Double] = [:]
+        func offer(_ candidate: [Character], _ cost: Double) {
+            let word = String(candidate)
+            guard word != lower, everyday[word] != nil else { return }
+            if cost < (found[word] ?? .greatestFiniteMagnitude) { found[word] = cost }
+        }
+        for i in 0..<n {
+            for c in alphabet where c != letters[i] {
+                var changed = letters
+                changed[i] = c
+                offer(changed, areNeighbours(letters[i], c) ? 0.6 : 1.0)
+            }
+            if n > 3 {
+                var shorter = letters
+                shorter.remove(at: i)
+                let doubled = (i > 0 && letters[i] == letters[i - 1]) || (i + 1 < n && letters[i] == letters[i + 1])
+                let brushed = (i > 0 && areNeighbours(letters[i], letters[i - 1])) || (i + 1 < n && areNeighbours(letters[i], letters[i + 1]))
+                offer(shorter, doubled ? 0.6 : (brushed ? 0.8 : 1.0))
+            }
+            if i + 1 < n, letters[i] != letters[i + 1] {
+                var swapped = letters
+                swapped.swapAt(i, i + 1)
+                offer(swapped, 0.7)
+            }
+        }
+        for i in 0...n {
+            for c in alphabet {
+                var longer = letters
+                longer.insert(c, at: i)
+                let doubling = (i > 0 && letters[i - 1] == c) || (i < n && letters[i] == c)
+                offer(longer, doubling ? 0.6 : 1.0)
+            }
+        }
+        if n >= 4 {
+            for i in 0..<(n - 1) {
+                for a in neighbourKeys[letters[i]] ?? [] {
+                    for j in (i + 1)..<n {
+                        for b in neighbourKeys[letters[j]] ?? [] {
+                            var changed = letters
+                            changed[i] = a
+                            changed[j] = b
+                            offer(changed, 1.2)
+                        }
+                    }
+                }
+            }
+        }
+        return found
+    }
 
     private static let keyPlaces: [Character: (x: Double, row: Int)] = {
         var places: [Character: (x: Double, row: Int)] = [:]
@@ -181,6 +289,7 @@ final class EnglishHelper {
     /// Loads the spelling dictionary before the first key is pressed.
     func warmUp() {
         work.async {
+            _ = EnglishHelper.everyday.count
             _ = self.checker.completions(forPartialWordRange: NSRange(location: 0, length: 2), in: "th", language: self.language)
         }
     }
@@ -293,48 +402,72 @@ final class EnglishHelper {
         if let fixed = EnglishHelper.slips[lower] {
             return EnglishHelper.shaped(fixed, like: word)
         }
-        if word.count < 3 { return nil }
         if word.contains("'") || word.contains("\u{2019}") { return nil }
         // Short forms typed on purpose: a known one, or any word with no vowel
         // (tmr, pls, thx), unless a vowel was plainly missed for the key beside it.
-        if EnglishHelper.shorthand.contains(lower) { return nil }
+        if lower.count < 2 || EnglishHelper.shorthand.contains(lower) { return nil }
+        // An everyday word, typed right.
+        if EnglishHelper.everyday[lower] != nil { return nil }
         if !lower.contains(where: { "aeiouy".contains($0) }) {
             return EnglishHelper.vowelSlip(lower).map { EnglishHelper.shaped($0, like: word) }
         }
+        if lower.count < 3 { return nil }
         let whole = range(of: word)
         let wrong = checker.rangeOfMisspelledWord(in: word, range: whole, startingAt: 0, wrap: false, language: language)
         if wrong.location == NSNotFound { return nil }
-        // Of the dictionary's first few guesses, the one that is the likeliest slip of the fingers.
-        var best: (guess: String, cost: Double, score: Double)?
-        for (rank, guess) in (checker.guesses(forWordRange: whole, in: word, language: language) ?? []).prefix(6).enumerated() {
-            let plain = guess.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "'", with: "")
-            let cost = EnglishHelper.slipCost(lower, plain)
-            let score = cost + Double(rank) * 0.1
-            if best == nil || score < (best?.score ?? 0) { best = (guess, cost, score) }
+
+        // Everything the word could have been meant as, with what the slip
+        // would cost and how common the word is.
+        struct Option {
+            var text: String
+            var cost: Double
+            var rank: Int?
+            var own = false
+            var score: Double { cost + EnglishHelper.rarity(rank) }
         }
-        // The speaker's own words and local names, which the dictionary does not offer.
+        var options: [Option] = []
+        // The dictionary's own first few guesses.
+        for (place, guess) in (checker.guesses(forWordRange: whole, in: word, language: language) ?? []).prefix(6).enumerated() {
+            let plain = guess.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "'", with: "").lowercased()
+            options.append(Option(text: guess, cost: EnglishHelper.slipCost(lower, plain) + Double(place) * 0.02,
+                                  rank: EnglishHelper.everyday[guess.lowercased()]))
+        }
+        // Everyday words a slip of the fingers away.
+        for (candidate, cost) in EnglishHelper.slipCandidates(lower) {
+            options.append(Option(text: candidate, cost: cost, rank: EnglishHelper.everyday[candidate]))
+        }
+        // The speaker's own words and local names, which no dictionary offers.
         if lower.count >= 5 {
-            var own: (form: String, cost: Double)?
             let singleWords = userWords.filter { !$0.contains(" ") && $0.count >= 5 }
             for form in Array(EnglishHelper.properNames.values) + singleWords where abs(form.count - lower.count) <= 2 {
                 let cost = EnglishHelper.slipCost(lower, form.lowercased())
-                if cost <= 1.3 && cost < (own?.cost ?? .greatestFiniteMagnitude) { own = (form, cost) }
-            }
-            if let own = own, own.cost <= (best?.cost ?? .greatestFiniteMagnitude) {
-                // Its own capitals are kept; a word in small letters follows what was typed.
-                return own.form == own.form.lowercased() ? EnglishHelper.shaped(own.form, like: word) : own.form
+                if cost <= 1.3 { options.append(Option(text: form, cost: cost, rank: 50, own: true)) }
             }
         }
-        guard let chosen = best else { return nil }
-        if word.count == 3 {
-            // Three letters leave the dictionary too much room: only a slip for an everyday word is fixed.
-            if chosen.cost > 0.7 || !EnglishHelper.commonThree.contains(chosen.guess.lowercased()) { return nil }
-        } else {
-            let allowed = word.count == 4 ? 1.0 : (word.count <= 6 ? 1.6 : 2.0)
-            if chosen.cost > allowed { return nil }
+        // The likeliest first; the same word offered twice keeps its better score.
+        options.sort { $0.score != $1.score ? $0.score < $1.score : $0.text < $1.text }
+        for option in options {
+            let everydayRank = option.rank ?? Int.max
+            let accepted: Bool
+            if option.own {
+                accepted = true
+            } else if lower.count == 3 {
+                // Three letters leave too much room: only a small slip for a very common word is fixed.
+                accepted = option.cost <= 0.72 && (everydayRank <= 400 || EnglishHelper.commonThree.contains(option.text.lowercased()))
+            } else if lower.count == 4 {
+                accepted = option.cost <= 0.82 || (option.cost <= 1.02 && everydayRank <= 10_000) || (option.cost <= 1.22 && everydayRank <= 1_500)
+            } else {
+                accepted = option.cost <= (lower.count <= 6 ? 1.6 : 2.0)
+            }
+            if !accepted { continue }
+            if option.own && option.text != option.text.lowercased() {
+                // A name's own capitals are kept.
+                return option.text == word ? nil : option.text
+            }
+            let fixed = EnglishHelper.shaped(option.text, like: word)
+            return fixed == word ? nil : fixed
         }
-        let fixed = EnglishHelper.shaped(chosen.guess, like: word)
-        return fixed == word ? nil : fixed
+        return nil
     }
 
     private func findSuggestions(for word: String, startsSentence: Bool, correct: Bool, automatic: Bool) -> [Suggestion] {
@@ -360,7 +493,13 @@ final class EnglishHelper {
             }
         }
         if out.count < 3 {
-            let found = checker.completions(forPartialWordRange: range(of: word), in: word, language: language) ?? []
+            // The dictionary's completions, with the commoner word first.
+            let offered = checker.completions(forPartialWordRange: range(of: word), in: word, language: language) ?? []
+            let found = offered.enumerated().sorted { a, b in
+                let ra = EnglishHelper.everyday[a.element.lowercased()] ?? 20_000 + a.offset
+                let rb = EnglishHelper.everyday[b.element.lowercased()] ?? 20_000 + b.offset
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }.map { $0.element }
             for completion in found {
                 add(EnglishHelper.shaped(completion, like: word))
                 if out.count >= 3 { break }

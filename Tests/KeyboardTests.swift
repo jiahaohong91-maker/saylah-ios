@@ -301,6 +301,33 @@ final class KeyboardTypingTests: XCTestCase {
         }
         XCTAssertEqual(rig.field.text, "now the with thks tgt cfm ")
 
+        // The list of everyday words, and the slips it is searched with.
+        XCTAssertGreaterThan(EnglishHelper.everyday.count, 9_000, "the word list is in the keyboard")
+        XCTAssertEqual(EnglishHelper.everyday["the"], 1)
+        XCTAssertNil(EnglishHelper.everyday["tsje"])
+        XCTAssertEqual(EnglishHelper.slipCandidates("tsje")["take"] ?? 0, 1.2, accuracy: 0.001, "two neighbouring keys hit")
+        XCTAssertEqual(EnglishHelper.slipCandidates("recieve")["receive"] ?? 0, 0.7, accuracy: 0.001, "two letters swapped")
+        XCTAssertEqual(EnglishHelper.slipCandidates("wil")["will"] ?? 0, 0.6, accuracy: 0.001, "a double letter typed once")
+        XCTAssertEqual(EnglishHelper.vowelSlip("jt"), "it")
+        XCTAssertNil(EnglishHelper.vowelSlip("hk"))
+        XCTAssertNil(EnglishHelper.vowelSlip("kn"), "in or on: not guessed")
+
+        // A whole sentence typed fast, with three slips in it.
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        for word in "how long does jt tsje to retain car plate ans get issued another one".split(separator: " ") {
+            rig.type(String(word))
+            rig.tap(.space)
+        }
+        XCTAssertEqual(rig.field.text, "how long does it take to retain car plate and get issued another one ")
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        for word in ["dk", "jk", "hk", "sg", "mr", "hr", "wil", "noe"] {
+            rig.type(word)
+            rig.tap(.space)
+        }
+        XCTAssertEqual(rig.field.text, "dk jk hk sg mr hr will now ", "two-letter short forms stay; small slips for very common words are fixed")
+
         let helper = EnglishHelper(kept: [])
         XCTAssertEqual(helper.correction(for: "sungkish", startsSentence: false), "Singlish", "a local name the dictionary does not offer")
         XCTAssertEqual(helper.correction(for: "singlish", startsSentence: false), "Singlish")
