@@ -83,6 +83,8 @@ final class PromptTests: XCTestCase {
         plain.plainEnglish = true
         let exact = Prompt.systemInstruction(plain)
         XCTAssertTrue(exact.contains("with one change only"))
+        XCTAssertTrue(exact.contains("Mandarin stays Mandarin"), "plain English must never turn into translating the Mandarin")
+        XCTAssertTrue(exact.contains("\"Kor Kor\" stays \"Kor Kor\""))
         XCTAssertTrue(exact.contains(Prompt.plainEnglishRule))
         XCTAssertFalse(exact.contains("must be identical"))
         plain.level = .clean
