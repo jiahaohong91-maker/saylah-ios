@@ -220,9 +220,78 @@ final class KeyboardTypingTests: XCTestCase {
         rig.field.text = ""
         rig.keyboard.textDidChange(nil)
         rig.type("recieve")
-        XCTAssertTrue(rig.candidates.isEmpty)
+        XCTAssertTrue(rig.candidates.contains("Receive"), "the fix is still offered above the keys, got \(rig.candidates)")
+        XCTAssertFalse(rig.candidates.contains("\u{201C}Recieve\u{201D}"), "but not as something that will happen by itself")
         rig.tap(.space)
-        XCTAssertEqual(rig.field.text, "Recieve ")
+        XCTAssertEqual(rig.field.text, "Recieve ", "nothing is changed automatically there")
+        rig.type("recieve")
+        rig.tapCandidate("receive")
+        XCTAssertEqual(rig.field.text, "Recieve receive ", "tapping the suggestion makes the fix")
+
+        // Fields for numbers and email addresses get no suggestions at all.
+        rig.field.keyboardType = .emailAddress
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        rig.type("recieve")
+        XCTAssertTrue(rig.candidates.isEmpty)
+    }
+
+    /// Corrections are judged by the slips fingers really make, and short forms are left alone.
+    func testCorrectionsFitRealSlips() {
+        let rig = KeyboardRig()
+        defer { rig.close() }
+        rig.field.autocapitalizationType = .none
+        rig.keyboard.textDidChange(nil)
+
+        // Swapped letters in short words.
+        for slip in ["adn", "taht", "jsut", "thier"] {
+            rig.type(slip)
+            rig.tap(.space)
+        }
+        XCTAssertEqual(rig.field.text, "and that just their ")
+
+        // Short forms typed on purpose, and Singlish, stay as typed.
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        for word in ["tmr", "pls", "thx", "kpi", "omw", "teh", "lah"] {
+            rig.type(word)
+            rig.tap(.space)
+        }
+        XCTAssertEqual(rig.field.text, "tmr pls thx kpi omw teh lah ")
+
+        // A correction undone twice is learned: the word is kept from then on.
+        rig.field.text = ""
+        rig.keyboard.textDidChange(nil)
+        for _ in 0..<2 {
+            rig.type("recieve")
+            rig.tap(.space)
+            rig.tap(.backspace)
+            rig.tap(.space)
+        }
+        rig.type("recieve")
+        rig.tap(.space)
+        XCTAssertEqual(rig.field.text, "recieve recieve recieve ")
+
+        // How likely a slip is: neighbouring keys, swapped letters and doubled letters cost less than a wrong letter.
+        XCTAssertTrue(EnglishHelper.areNeighbours("e", "r"))
+        XCTAssertTrue(EnglishHelper.areNeighbours("g", "b"))
+        XCTAssertFalse(EnglishHelper.areNeighbours("a", "p"))
+        XCTAssertEqual(EnglishHelper.slipCost("the", "the"), 0, accuracy: 0.001)
+        XCTAssertEqual(EnglishHelper.slipCost("teh", "the"), 0.7, accuracy: 0.001)
+        XCTAssertEqual(EnglishHelper.slipCost("yhe", "the"), 0.6, accuracy: 0.001)
+        XCTAssertEqual(EnglishHelper.slipCost("phe", "the"), 1.0, accuracy: 0.001)
+        XCTAssertEqual(EnglishHelper.slipCost("helo", "hello"), 0.6, accuracy: 0.001)
+        XCTAssertEqual(EnglishHelper.slipCost("helllo", "hello"), 0.6, accuracy: 0.001)
+        XCTAssertEqual(EnglishHelper.slipCost("istigator", "instigator"), 1.0, accuracy: 0.001)
+
+        let helper = EnglishHelper(kept: [])
+        XCTAssertEqual(helper.correction(for: "i'm", startsSentence: false), "I'm")
+        XCTAssertEqual(helper.correction(for: "istigator", startsSentence: false), "instigator", "a missing letter in a long word")
+        XCTAssertEqual(helper.correction(for: "Taht", startsSentence: true), "That")
+        XCTAssertNil(helper.correction(for: "Taht", startsSentence: false), "a capital typed on purpose is a name")
+        XCTAssertNil(helper.correction(for: "the", startsSentence: false))
+        XCTAssertEqual(helper.suggestions(for: "istigator", startsSentence: false, correct: true, automatic: false).first?.text,
+                       "instigator", "where nothing is changed automatically, the fix is offered first")
     }
 
     /// Typing with two thumbs: the second key is already down when the first is released.

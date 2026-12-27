@@ -778,8 +778,9 @@ final class KeyboardViewController: UIInputViewController {
     /// Punctuation that ends a word in a sentence (not @ / - and the like, which sit inside addresses).
     private static let wordEnders: Set<String> = [".", ",", "?", "!", ";", ":", ")", "\""]
 
-    /// Fields for names, addresses, codes and numbers ask not to be corrected.
-    private var fieldWantsHelp: Bool {
+    /// Whether words may be changed by themselves here. A field that asks for
+    /// no auto-correction (a search box, a user name, a code) is respected.
+    private var fieldAllowsCorrection: Bool {
         if (proxy.autocorrectionType ?? .default) == .no { return false }
         switch proxy.keyboardType ?? .default {
         case .emailAddress, .URL, .numberPad, .phonePad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad:
@@ -789,14 +790,29 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private var typingHelpOn: Bool {
-        !chinese && pinyin.isEmpty && fieldWantsHelp
+    /// Whether words may be offered above the keys here. They are, even where
+    /// nothing is changed automatically: a suggestion only acts when tapped.
+    private var fieldAllowsSuggestions: Bool {
+        switch proxy.keyboardType ?? .default {
+        case .emailAddress, .numberPad, .phonePad, .decimalPad, .numbersAndPunctuation, .asciiCapableNumberPad:
+            return false
+        default:
+            return true
+        }
+    }
+
+    private var correctionOn: Bool {
+        !chinese && pinyin.isEmpty && fieldAllowsCorrection
+    }
+
+    private var suggestionsOn: Bool {
+        !chinese && pinyin.isEmpty && fieldAllowsSuggestions
     }
 
     /// Fixes the word before the cursor as the user moves on from it.
     private func autocorrectWord() {
         lastCorrection = nil
-        guard typingHelpOn else { return }
+        guard correctionOn else { return }
         let before = proxy.documentContextBeforeInput ?? ""
         let word = EnglishHelper.currentWord(in: before)
         if word.isEmpty { return }
@@ -821,6 +837,22 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     /// One tap on delete straight after a correction puts back what was typed.
+    /// A correction undone twice was not a slip: the word is kept from then on.
+    private func noteUndone(_ word: String) {
+        let key = word.lowercased()
+        var undone = (defaults.dictionary(forKey: "undoneCorrections") as? [String: Int]) ?? [:]
+        let times = (undone[key] ?? 0) + 1
+        if times >= 2 {
+            undone[key] = nil
+            english.keep(word)
+            defaults.set(Array(english.kept), forKey: "keptWords")
+        } else {
+            if undone.count > 200 { undone.removeAll() }
+            undone[key] = times
+        }
+        defaults.set(undone, forKey: "undoneCorrections")
+    }
+
     private func undoCorrection() -> Bool {
         guard let last = lastCorrection else { return false }
         lastCorrection = nil
@@ -829,6 +861,7 @@ final class KeyboardViewController: UIInputViewController {
             for _ in 0..<(last.changedTo.count + tail.count) { proxy.deleteBackward() }
             proxy.insertText(last.typed)
             leaveAlone = last.typed
+            noteUndone(last.typed)
             return true
         }
         return false
@@ -841,14 +874,15 @@ final class KeyboardViewController: UIInputViewController {
         suggestionTicket += 1
         var next: [EnglishHelper.Suggestion] = []
         var forWord = ""
-        if typingHelpOn && page == .letters {
+        if suggestionsOn && page == .letters {
             let before = proxy.documentContextBeforeInput ?? ""
             let word = EnglishHelper.currentWord(in: before)
             if !word.isEmpty {
                 let lead = String(before.dropLast(word.count))
                 forWord = word
                 next = english.suggestions(for: word, startsSentence: EnglishHelper.startsSentence(after: lead),
-                                           correct: config.autocorrect && word != leaveAlone)
+                                           correct: config.autocorrect && word != leaveAlone,
+                                           automatic: fieldAllowsCorrection)
             }
         }
         showSuggestions(next, for: forWord)
@@ -879,7 +913,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func suggestInBackground(_ ticket: Int) {
         guard ticket == suggestionTicket else { return }
-        guard typingHelpOn && page == .letters else {
+        guard suggestionsOn && page == .letters else {
             showSuggestions([], for: "")
             return
         }
@@ -891,7 +925,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         let lead = String(before.dropLast(word.count))
         english.suggestions(for: word, startsSentence: EnglishHelper.startsSentence(after: lead),
-                            correct: config.autocorrect && word != leaveAlone) { [weak self] found in
+                            correct: config.autocorrect && word != leaveAlone,
+                            automatic: fieldAllowsCorrection) { [weak self] found in
             guard let self = self, ticket == self.suggestionTicket else { return }
             self.showSuggestions(found, for: word)
         }

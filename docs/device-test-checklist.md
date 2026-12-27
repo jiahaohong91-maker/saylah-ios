@@ -34,6 +34,9 @@ iPhone, and note what happened for any that fail.
 - [ ] After a minute of typing, SayLah > Settings > Keyboard speed shows the keys typed, and "Usual" times of a few milliseconds. Send a screenshot if typing feels slow
 - [ ] Touch o, slide to p and lift: p is typed, and the enlarged letter follows the finger
 - [ ] After fast typing, Keyboard speed shows "Taps between keys" above 0 (iOS only passes a keyboard the touches on something it has drawn; 0 after a lot of fast typing means taps in the gaps are being lost again)
+- [ ] In a chat: "adn", "taht", "recieve" and "istigator" are fixed on space; "tmr", "pls", "teh" and "lah" are left alone
+- [ ] In a browser's search or address bar (which asks for no auto-correction): nothing changes on space, but the fix shows above the keys and a tap applies it
+- [ ] Undo the same correction twice with delete: from then on that word is kept as typed
 - [ ] No tap is lost: tapping between two keys, between two rows, or at the very edge of the screen beside q, p, a and l still types the nearest letter
 - [ ] Typing "recieve" then space gives "receive"; delete straight after puts "recieve" back
 - [ ] "lah", "paiseh", and a name from My words are left alone

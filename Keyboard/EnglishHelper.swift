@@ -43,8 +43,90 @@ final class EnglishHelper {
         "dont": "don't", "cant": "can't", "wont": "won't", "im": "I'm", "ive": "I've", "didnt": "didn't", "doesnt": "doesn't",
         "isnt": "isn't", "wasnt": "wasn't", "arent": "aren't", "werent": "weren't", "couldnt": "couldn't",
         "shouldnt": "shouldn't", "wouldnt": "wouldn't", "havent": "haven't", "hasnt": "hasn't", "thats": "that's",
-        "whats": "what's", "youre": "you're", "theyre": "they're", "theres": "there's", "i": "I"
+        "whats": "what's", "youre": "you're", "theyre": "they're", "theres": "there's", "i": "I",
+        "i'm": "I'm", "i'll": "I'll", "i've": "I've", "i'd": "I'd",
+        "hes": "he's", "shes": "she's", "weve": "we've", "theyve": "they've", "youve": "you've",
+        "youll": "you'll", "theyll": "they'll", "itll": "it'll", "thatll": "that'll",
+        "whos": "who's", "heres": "here's", "wheres": "where's", "hows": "how's",
+        "shouldve": "should've", "couldve": "could've", "wouldve": "would've", "mustve": "must've",
+        "hadnt": "hadn't", "mustnt": "mustn't", "aint": "ain't", "yall": "y'all", "oclock": "o'clock"
     ]
+
+    /// Slips common enough to fix without asking the dictionary: above all the
+    /// swapped letters in short words, where the dictionary's own guesses
+    /// cannot be trusted.
+    static let slips: [String: String] = [
+        "adn": "and", "nad": "and", "hte": "the", "yuo": "you", "taht": "that", "thta": "that", "tihs": "this",
+        "thsi": "this", "wiht": "with", "waht": "what", "whta": "what", "jsut": "just", "nto": "not", "liek": "like",
+        "konw": "know", "knwo": "know", "wnat": "want", "tehn": "then", "tehy": "they", "ahve": "have", "hvae": "have",
+        "wich": "which", "whcih": "which", "woudl": "would", "shoudl": "should", "coudl": "could", "doign": "doing",
+        "goign": "going", "nwo": "now", "hwo": "how", "thier": "their", "freind": "friend", "becuase": "because",
+        "beacuse": "because", "alot": "a lot", "thankyou": "thank you", "ofcourse": "of course", "aswell": "as well",
+        "tommorow": "tomorrow", "tomorow": "tomorrow", "tommorrow": "tomorrow", "untill": "until", "dotn": "don't",
+        "cnat": "can't", "fro": "for", "ot": "to", "fo": "of", "si": "is", "ti": "it"
+    ]
+
+    /// Short forms people type on purpose. They are never "corrected".
+    static let shorthand: Set<String> = [
+        "abt", "alr", "ard", "bcos", "bcoz", "cos", "coz", "cuz", "dun", "dunno", "gonna", "wanna", "gotta", "kinda",
+        "lemme", "gimme", "ya", "yah", "yup", "yep", "nope", "nah", "haha", "hahaha", "hehe", "lol", "omg", "idk", "imo",
+        "fyi", "asap", "eta", "otw", "omw", "ok", "okay", "ytd", "tml", "tdy", "tonite", "nite", "thanku", "tks", "plz",
+        "sori", "oso", "abit", "u", "ur", "wat", "wad", "dat", "dis", "den", "tat", "hav", "pic", "pics", "info", "app",
+        "wifi", "ig", "tele", "aka", "etc", "eg", "ie", "coe", "erp", "ntuc", "kpi", "roi", "eod", "cob", "wip", "tba",
+        "poc", "sop", "sku", "pov", "kiv", "faq", "diy", "atm", "usd", "ceo", "cfo", "coo", "qa", "ui", "ux", "api",
+        "ai", "cna", "ns", "nus", "ntu", "smu", "sia", "uob", "ocbc", "posb", "dbs", "paynow", "grab", "gojek"
+    ]
+
+    /// The only three-letter words the dictionary's guess is trusted for.
+    static let commonThree: Set<String> = [
+        "the", "and", "for", "are", "but", "not", "you", "all", "can", "her", "was", "one", "our", "out", "day", "get",
+        "has", "him", "his", "how", "its", "may", "new", "now", "old", "see", "two", "way", "who", "did", "let", "put",
+        "say", "she", "too", "use", "yes", "yet", "why", "got", "off", "any", "ask", "bad", "big", "buy", "far", "few",
+        "job", "lot", "own", "pay", "run", "sit", "try", "win", "had", "man", "men", "end", "eat", "ago", "bit", "car"
+    ]
+
+    private static let keyPlaces: [Character: (x: Double, row: Int)] = {
+        var places: [Character: (x: Double, row: Int)] = [:]
+        for (row, (letters, offset)) in [("qwertyuiop", 0.0), ("asdfghjkl", 0.5), ("zxcvbnm", 1.5)].enumerated() {
+            for (column, letter) in letters.enumerated() {
+                places[letter] = (Double(column) + offset, row)
+            }
+        }
+        return places
+    }()
+
+    /// Whether two letters sit side by side on the keyboard, so that one is easily hit for the other.
+    static func areNeighbours(_ a: Character, _ b: Character) -> Bool {
+        guard let p = keyPlaces[a], let q = keyPlaces[b] else { return false }
+        return abs(p.row - q.row) <= 1 && abs(p.x - q.x) <= 1.1
+    }
+
+    /// How unlikely it is that `typed` was a slip for `meant`: 0 for the same
+    /// word, about 1 for each wrong, missing or extra letter, and less for the
+    /// slips fingers really make: a neighbouring key, two letters swapped, a
+    /// letter doubled or a double letter typed once.
+    static func slipCost(_ typed: String, _ meant: String) -> Double {
+        let a = Array(typed.lowercased())
+        let b = Array(meant.lowercased())
+        if a.isEmpty { return Double(b.count) }
+        if b.isEmpty { return Double(a.count) }
+        var d = Array(repeating: Array(repeating: 0.0, count: b.count + 1), count: a.count + 1)
+        for i in 0...a.count { d[i][0] = Double(i) }
+        for j in 0...b.count { d[0][j] = Double(j) }
+        for i in 1...a.count {
+            for j in 1...b.count {
+                let swap = a[i - 1] == b[j - 1] ? 0.0 : (areNeighbours(a[i - 1], b[j - 1]) ? 0.6 : 1.0)
+                let extra = (i > 1 && a[i - 1] == a[i - 2]) ? 0.6 : 1.0
+                let missing = (j > 1 && b[j - 1] == b[j - 2]) ? 0.6 : 1.0
+                var best = min(d[i - 1][j - 1] + swap, d[i - 1][j] + extra, d[i][j - 1] + missing)
+                if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1], a[i - 1] != a[i - 2] {
+                    best = min(best, d[i - 2][j - 2] + 0.7)
+                }
+                d[i][j] = best
+            }
+        }
+        return d[a.count][b.count]
+    }
 
     init(kept: [String]) {
         let available = UITextChecker.availableLanguages
@@ -108,24 +190,6 @@ final class EnglishHelper {
         return head.uppercased() + word.dropFirst()
     }
 
-    private static func distance(_ a: String, _ b: String) -> Int {
-        let x = Array(a.lowercased())
-        let y = Array(b.lowercased())
-        if x.isEmpty { return y.count }
-        if y.isEmpty { return x.count }
-        var row = Array(0...y.count)
-        for i in 1...x.count {
-            var previous = row[0]
-            row[0] = i
-            for j in 1...y.count {
-                let keep = row[j]
-                row[j] = min(row[j] + 1, row[j - 1] + 1, previous + (x[i - 1] == y[j - 1] ? 0 : 1))
-                previous = keep
-            }
-        }
-        return row[y.count]
-    }
-
     private func isKnown(_ lower: String) -> Bool {
         protected.contains(lower) || keptWords.contains(lower)
     }
@@ -140,14 +204,18 @@ final class EnglishHelper {
     }
 
     /// Up to three things to offer above the keys while a word is being typed.
-    func suggestions(for word: String, startsSentence: Bool, correct: Bool) -> [Suggestion] {
-        work.sync { findSuggestions(for: word, startsSentence: startsSentence, correct: correct) }
+    /// `automatic` says whether the correction will be made by itself when the
+    /// user moves on; where it will not (a search box, a form that asks for
+    /// no auto-correction), the fix is only offered.
+    func suggestions(for word: String, startsSentence: Bool, correct: Bool, automatic: Bool = true) -> [Suggestion] {
+        work.sync { findSuggestions(for: word, startsSentence: startsSentence, correct: correct, automatic: automatic) }
     }
 
     /// The same, worked out in the background and handed back on the main thread.
-    func suggestions(for word: String, startsSentence: Bool, correct: Bool, then: @escaping ([Suggestion]) -> Void) {
+    func suggestions(for word: String, startsSentence: Bool, correct: Bool, automatic: Bool = true,
+                     then: @escaping ([Suggestion]) -> Void) {
         work.async {
-            let found = self.findSuggestions(for: word, startsSentence: startsSentence, correct: correct)
+            let found = self.findSuggestions(for: word, startsSentence: startsSentence, correct: correct, automatic: automatic)
             DispatchQueue.main.async { then(found) }
         }
     }
@@ -170,22 +238,41 @@ final class EnglishHelper {
             let shapedFix = EnglishHelper.shaped(fixed, like: word)
             return shapedFix == word ? nil : shapedFix
         }
-        if word.count < 3 { return nil }
         // A capital the user typed on purpose (a name), or capitals inside the word.
         if let first = word.first, first.isUppercase, !startsSentence { return nil }
         if word.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        if let fixed = EnglishHelper.slips[lower] {
+            return EnglishHelper.shaped(fixed, like: word)
+        }
+        if word.count < 3 { return nil }
         if word.contains("'") || word.contains("\u{2019}") { return nil }
+        // Short forms typed on purpose: a known one, or any word with no vowel (tmr, pls, thx).
+        if EnglishHelper.shorthand.contains(lower) { return nil }
+        if !lower.contains(where: { "aeiouy".contains($0) }) { return nil }
         let whole = range(of: word)
         let wrong = checker.rangeOfMisspelledWord(in: word, range: whole, startingAt: 0, wrap: false, language: language)
         if wrong.location == NSNotFound { return nil }
-        guard let guess = checker.guesses(forWordRange: whole, in: word, language: language)?.first else { return nil }
-        let allowed = word.count <= 4 ? 1 : 2
-        if EnglishHelper.distance(guess.replacingOccurrences(of: " ", with: ""), word) > allowed { return nil }
-        let fixed = EnglishHelper.shaped(guess, like: word)
+        // Of the dictionary's first few guesses, the one that is the likeliest slip of the fingers.
+        var best: (guess: String, cost: Double, score: Double)?
+        for (rank, guess) in (checker.guesses(forWordRange: whole, in: word, language: language) ?? []).prefix(6).enumerated() {
+            let plain = guess.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "'", with: "")
+            let cost = EnglishHelper.slipCost(lower, plain)
+            let score = cost + Double(rank) * 0.1
+            if best == nil || score < (best?.score ?? 0) { best = (guess, cost, score) }
+        }
+        guard let chosen = best else { return nil }
+        if word.count == 3 {
+            // Three letters leave the dictionary too much room: only a slip for an everyday word is fixed.
+            if chosen.cost > 0.7 || !EnglishHelper.commonThree.contains(chosen.guess.lowercased()) { return nil }
+        } else {
+            let allowed = word.count == 4 ? 1.0 : (word.count <= 6 ? 1.6 : 2.0)
+            if chosen.cost > allowed { return nil }
+        }
+        let fixed = EnglishHelper.shaped(chosen.guess, like: word)
         return fixed == word ? nil : fixed
     }
 
-    private func findSuggestions(for word: String, startsSentence: Bool, correct: Bool) -> [Suggestion] {
+    private func findSuggestions(for word: String, startsSentence: Bool, correct: Bool, automatic: Bool) -> [Suggestion] {
         if word.isEmpty { return [] }
         let lower = word.lowercased()
         var out: [Suggestion] = []
@@ -194,8 +281,12 @@ final class EnglishHelper {
             out.append(Suggestion(text: text, correction: correction))
         }
         if correct, let fixed = rememberedCorrection(for: word, startsSentence: startsSentence) {
-            out.append(Suggestion(text: word, asTyped: true))
-            add(fixed, correction: true)
+            if automatic {
+                out.append(Suggestion(text: word, asTyped: true))
+                add(fixed, correction: true)
+            } else {
+                add(fixed)
+            }
         }
         if lower.count >= 2 {
             for mine in userWords where mine.lowercased().hasPrefix(lower) && mine.lowercased() != lower {
