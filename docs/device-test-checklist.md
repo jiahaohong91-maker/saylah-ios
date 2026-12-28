@@ -42,6 +42,8 @@ iPhone, and note what happened for any that fail.
 - [ ] No tap is lost: tapping between two keys, between two rows, or at the very edge of the screen beside q, p, a and l still types the nearest letter
 - [ ] Typing "recieve" then space gives "receive"; delete straight after puts "recieve" back
 - [ ] "lah", "paiseh", and a name from My words are left alone
+- [ ] Dictate a message with a name it gets wrong, fix the name in the message box, send: the keyboard shows "Learned …" and the next dictation spells the name right. The pair is in My words after opening SayLah
+- [ ] Dictate, then reword a few ordinary words and send: nothing is learned
 - [ ] Suggestions appear above the keys while typing a word, and tapping one inserts it
 - [ ] Holding the space bar and sliding moves the cursor
 - [ ] Holding delete speeds up

@@ -150,7 +150,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Voice")
                 } footer: {
-                    Text("While the microphone is kept ready, the keyboard's mic button works without opening SayLah first, and iOS shows the orange microphone dot. Nothing is recorded or sent until you tap the mic.")
+                    Text("While the microphone is kept ready, the keyboard's mic button works without opening SayLah first, and iOS shows the orange microphone dot. Nothing is recorded or sent until you tap the mic.\n\nWith “Learn from my corrections” on, a misheard word you fix in the text field straight after dictating is remembered and added to My words. Rewording is left alone.")
                 }
 
                 Section {

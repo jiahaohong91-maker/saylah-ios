@@ -65,6 +65,16 @@ final class KeyboardViewController: UIInputViewController {
     private var undoUntil = Date.distantPast
     private var shownNote = ""
     private var noteUntil = Date.distantPast
+
+    // Learning from corrections (see `beginWatch`).
+    /// The dictation just typed, followed so that a word corrected in the text field is remembered.
+    private var watch: EditWatch?
+    private var watchSince = Date.distantPast
+    private var watchLookedAt = Date.distantPast
+    /// The text field has changed since the watch last looked.
+    private var watchDirty = false
+    /// A dictation is followed for this long after it is typed.
+    static let watchSeconds = 600.0
     /// Until then, the note is shown in place of word suggestions: it says something that must not be missed.
     private var noteFirstUntil = Date.distantPast
 
@@ -216,6 +226,8 @@ final class KeyboardViewController: UIInputViewController {
 
     func loadConfig() {
         config = Bridge.readConfig()
+        // Words learned from corrections since the app was last open.
+        for word in Kit.learned().map({ $0.meant }) where !config.words.contains(word) { config.words.append(word) }
         english.setWords(config.words)
         lastDictation = Bridge.readLast()
     }
@@ -312,6 +324,8 @@ final class KeyboardViewController: UIInputViewController {
         preview.isHidden = true
         showing = false
         startedByPress = false
+        // What was last seen of the text field is how the dictation was left.
+        endWatch()
         // The microphone never stays on once the keyboard is out of sight. What
         // was said up to now is not thrown away, though: scrolling a chat closes
         // the keyboard, and losing a dictation to that is worse than typing it late.
@@ -340,6 +354,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        if watch != nil { watchDirty = true }
         dropCompositionIfTheAppEndedIt()
         updateShiftForContext()
         updateEnterTitle()
@@ -826,6 +841,7 @@ final class KeyboardViewController: UIInputViewController {
     private func typeCharacter(_ c: String) {
         // Typing brings the word suggestions back at once.
         noteFirstUntil = Date.distantPast
+        if watch != nil { watchDirty = true }
         let started = ProcessInfo.processInfo.systemUptime
         typeCharacterNow(c)
         let took = (ProcessInfo.processInfo.systemUptime - started) * 1000
@@ -1684,8 +1700,17 @@ final class KeyboardViewController: UIInputViewController {
     private func typeDictation(_ text: String, early: Bool = false) {
         lastDictation = Bridge.readLast()
         commitPinyinRaw()
+        // The dictation before this one is finished with: learn from how it was left.
+        if watch != nil {
+            watchDirty = true
+            lookAtWatch()
+            endWatch()
+        }
+        let before = proxy.documentContextBeforeInput ?? ""
         pendingEarly = early ? text : nil
         proxy.insertText(text)
+        // Live text typed early is swapped for the tidied text; that is the one to follow.
+        if !early { beginWatch(typed: text, before: before) }
         lastInsertCount = text.count
         undoUntil = Date().addingTimeInterval(8)
         waitingForApp = false
@@ -1715,6 +1740,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         for _ in 0..<early.count { proxy.deleteBackward() }
         proxy.insertText(better)
+        beginWatch(typed: better, before: before.hasSuffix(early) ? String(before.dropLast(early.count)) : "")
         lastInsertCount = better.count
         undoUntil = Date().addingTimeInterval(8)
         lastCorrection = nil
@@ -1770,6 +1796,7 @@ final class KeyboardViewController: UIInputViewController {
             defaults.set(result.id, forKey: "lastResultID")
             typeDictation(result.text)
         }
+        if watch != nil { lookAtWatch() }
         if KeyboardViewController.paused != nil || !lookedForPausedFile { settlePaused() }
         if KeyboardViewController.held != nil || heldWaiting { settleHeld() }
         refreshStatus()
@@ -1781,7 +1808,93 @@ final class KeyboardViewController: UIInputViewController {
         lastInsertCount = 0
         pendingEarly = nil
         undoUntil = Date.distantPast
+        // The dictation is gone: there is nothing to learn from it.
+        watch = nil
         refreshStatus()
+    }
+
+    // MARK: learning from corrections
+
+    /// Follows a dictation that was just typed. When the user then corrects a
+    /// word of it in the text field, to one that sounds like it, the word was
+    /// misheard: SayLah remembers the right one for next time.
+    private func beginWatch(typed: String, before: String) {
+        watch = nil
+        watchDirty = false
+        guard config.learnFixes, fullAccess, Bridge.container != nil else { return }
+        watch = EditWatch(typed: typed, before: before)
+        watchSince = Date()
+        watchLookedAt = Date()
+    }
+
+    /// Looks at the text field again if it has changed (a few times a second at most, never per key).
+    private func lookAtWatch() {
+        guard watch != nil else { return }
+        if Date().timeIntervalSince(watchSince) > KeyboardViewController.watchSeconds {
+            endWatch()
+            return
+        }
+        // Not every app says when it changes its text field (clearing it after Send, say): look now and then regardless.
+        guard watchDirty || Date().timeIntervalSince(watchLookedAt) > 2 else { return }
+        watchDirty = false
+        watchLookedAt = Date()
+        let shown = (proxy.documentContextBeforeInput ?? "") + (proxy.selectedText ?? "") + (proxy.documentContextAfterInput ?? "")
+        if shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Sent, or cleared: what was last seen is how the user left it.
+            endWatch()
+        } else {
+            watch?.see(shown)
+        }
+    }
+
+    /// Stops following the dictation and remembers the words that were corrected in it.
+    private func endWatch() {
+        guard let watched = watch else { return }
+        watch = nil
+        watchDirty = false
+        guard watched.changed else { return }
+        var learned: [EditWatch.Fix] = []
+        for fix in watched.fixes() {
+            switch EditWatch.verdict(fix, isCommon: { (EnglishHelper.everyday[$0] ?? Int.max) <= 5000 }) {
+            case .learn:
+                if remember(fix) { learned.append(fix) }
+            case .ifRepeated:
+                // Two everyday words: remembered only once the same correction has been made twice.
+                if correctedBefore(fix), remember(fix) { learned.append(fix) }
+            case .no:
+                break
+            }
+        }
+        guard let first = learned.first else { return }
+        flash(learned.count == 1 ? "Learned “\(first.meant)” for “\(first.heard)”."
+                                 : "Learned “\(first.meant)” and \(learned.count - 1) more.", seconds: 5, first: true)
+    }
+
+    /// Saves a correction for the dictations to come. False when it is already known.
+    private func remember(_ fix: EditWatch.Fix) -> Bool {
+        // A Singlish word keeps its usual spelling, even when it was typed at the start of a sentence.
+        var meant = fix.meant
+        if let term = Singlish.terms.first(where: { $0.spelling.lowercased() == meant.lowercased() }) { meant = term.spelling }
+        let made = Correction(heard: fix.heard, meant: meant)
+        if Kit.read()?.corrections.contains(where: { Kit.same($0, made) }) == true { return false }
+        guard Kit.learn(made) else { return false }
+        // The keyboard's own typing help knows the word from now on, too.
+        if !config.words.contains(meant) {
+            config.words.append(meant)
+            english.setWords(config.words)
+        }
+        return true
+    }
+
+    /// Counts a correction between two everyday words; true from the second time it is made.
+    private func correctedBefore(_ fix: EditWatch.Fix) -> Bool {
+        var seen = defaults.dictionary(forKey: "correctionsSeen") as? [String: Int] ?? [:]
+        if seen.count > 200 { seen = [:] }
+        let key = fix.heard.lowercased() + "\u{2192}" + fix.meant.lowercased()
+        let times = (seen[key] ?? 0) + 1
+        seen[key] = times
+        defaults.set(seen, forKey: "correctionsSeen")
+        return times >= 2
     }
 
     /// `first` puts the note in place of the word suggestions for as long as it shows.

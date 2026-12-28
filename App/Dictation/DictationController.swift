@@ -197,6 +197,8 @@ final class DictationController: ObservableObject {
     private func transcribe(pcm: Data, seconds: Double, style: WritingStyle, source: Source, id: Int) async {
         guard let model = model else { return }
         let s = model.settings
+        // What the keyboard has learned from corrections since the app was last on screen.
+        model.importLearnedWords()
         let corrections = model.store.corrections
         let isNote = source == .note
         // A note's own recording is long, so it travels with fewer voice samples.

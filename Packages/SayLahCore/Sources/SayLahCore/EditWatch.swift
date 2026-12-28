@@ -139,7 +139,7 @@ public struct EditWatch: Sendable {
             hunks.append(Hunk(range: 0..<slots.count, new: seen))
         } else {
             // One shared word is not enough to place a longer window.
-            if pairs.count < 2 && seen.count > 3 { return false }
+            if pairs.count < 2 && (seen.count > 3 || liveAt.count > 3) { return false }
             if pairs.count * 3 < min(seen.count, liveAt.count) { return false }
 
             // Between two words that are still there.

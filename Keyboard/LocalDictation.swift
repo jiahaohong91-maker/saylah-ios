@@ -252,7 +252,7 @@ final class LocalDictation {
         }
         caption = made
         liveActive = true
-        made.start(url: url, vocabulary: LiveText.vocabulary(corrections: pack.corrections))
+        made.start(url: url, vocabulary: LiveText.vocabulary(corrections: pack.corrections + Kit.learned()))
     }
 
     private func endLiveText() {
@@ -335,13 +335,15 @@ final class LocalDictation {
             return
         }
         let s = pack.settings
+        // My words from the app, and what the keyboard has learned since the app was last open.
+        let corrections = pack.corrections + Kit.learned()
         let samples = s.useSamples ? Array(Kit.readSamples().prefix(max(0, s.sampleCount))) : []
         var o = Prompt.Options()
         o.style = WritingStyle(rawValue: style) ?? s.defaultStyle
         o.level = s.tidy
         o.chineseScript = s.chineseScript
         o.profile = s.profile
-        o.corrections = pack.corrections
+        o.corrections = corrections
         o.condenseMinWords = s.condenseMinWords
         o.plainEnglish = s.writesPlainEnglish(in: o.style)
         let system = Prompt.systemInstruction(o)
@@ -374,7 +376,7 @@ final class LocalDictation {
             let earlier = await before?.value ?? ""
             var settled = ""
             if let live = live { settled = await live.finish(wait: 1.5) }
-            let heard = TextRules.applyAlways(LocalDictation.joined(earlier, settled), corrections: pack.corrections)
+            let heard = TextRules.applyAlways(LocalDictation.joined(earlier, settled), corrections: corrections)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let self = self, self.job == current else { return heard }
             if live != nil {
@@ -402,8 +404,8 @@ final class LocalDictation {
             let r = try await WriteUp.run(client: gemini, apiKey: pack.key, settings: s, limits: Kit.limits(), system: system, audioParts: parts,
                                           onDevice: whisper, liveText: { await heardTask.value })
             Kit.noteDailyLimits(r.dailyLimited)
-            let transcript = TextRules.applyAlways(r.transcript, corrections: pack.corrections)
-            let finalText = TextRules.applyAlways(r.finalText, corrections: pack.corrections)
+            let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
+            let finalText = TextRules.applyAlways(r.finalText, corrections: corrections)
             if current == job { finishedJob = current }
             let typedEarly = early?.job == current ? early?.text : nil
             if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

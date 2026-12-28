@@ -21,6 +21,13 @@ that belongs to you. Everything else stays on your iPhone.
 - While "Learn from my corrections" is on, the sound of your 20 most recent
   dictations of 30 seconds or less, so that a correction can become a voice
   sample. Older ones are deleted automatically.
+- While "Learn from my corrections" is on, the keyboard compares the text
+  field with a dictation it has just typed, for up to ten minutes, to notice
+  a misheard word that you correct there. This happens on your iPhone. Only
+  the corrected word and the word it replaced are kept (in My words, where
+  you can delete them); like your other words, they are sent to Gemini with
+  later dictations so that it spells them your way. Nothing else in the text
+  field is stored or sent.
 - Voice notes you record, as text files in the Files app.
 - The words you teach it, your settings and the optional "About you" note.
 - The Whisper speech model, if you download it, in the storage SayLah shares

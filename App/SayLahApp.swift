@@ -18,6 +18,7 @@ struct SayLahApp: App {
             case .active:
                 model.dictation.appBecameActive()
                 model.importKeyboardDictations()
+                model.importLearnedWords()
             case .background:
                 model.dictation.appEnteredBackground()
             default:

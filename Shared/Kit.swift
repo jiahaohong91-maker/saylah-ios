@@ -52,6 +52,33 @@ enum Kit {
         }
     }
 
+    // MARK: words learned from corrections made in a text field, waiting for the app
+
+    /// The keyboard uses these at once; the app moves them into My words when it next opens.
+    static func learned() -> [Correction] { load("kit-learned.json", [Correction].self) ?? [] }
+
+    /// Returns false when the same correction is already there.
+    @discardableResult
+    static func learn(_ correction: Correction) -> Bool {
+        var all = learned()
+        if all.contains(where: { same($0, correction) }) { return false }
+        all.append(correction)
+        // The newest are the ones that matter if the app is not opened for a long time.
+        save("kit-learned.json", Array(all.suffix(100)))
+        return true
+    }
+
+    static func same(_ a: Correction, _ b: Correction) -> Bool {
+        a.heard.lowercased() == b.heard.lowercased() && a.meant.lowercased() == b.meant.lowercased()
+    }
+
+    /// Returns what the keyboard learned and empties the list.
+    static func drainLearned() -> [Correction] {
+        let all = learned()
+        if let file = url("kit-learned.json") { try? FileManager.default.removeItem(at: file) }
+        return all
+    }
+
     // MARK: finished dictations, waiting for the app
 
     private static var inbox: URL? {

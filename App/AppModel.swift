@@ -74,6 +74,7 @@ final class AppModel: ObservableObject {
         }
         syncKeyboardConfig()
         importKeyboardDictations()
+        importLearnedWords()
     }
 
     // MARK: settings
@@ -113,6 +114,7 @@ final class AppModel: ObservableObject {
         c.words = Array(corrections.map { $0.meant }.filter { !$0.isEmpty }.prefix(300)) + Singlish.terms.map { $0.spelling }
         c.localMic = settings.keyboardMic
         c.holdToTalk = settings.holdToTalk
+        c.learnFixes = settings.learnFromFixes
         Bridge.writeConfig(c)
         syncKit()
         Signal.post(Bridge.signal(Bridge.changedSignal))
@@ -156,6 +158,20 @@ final class AppModel: ObservableObject {
             if settings.saveToFolder { _ = FolderSaver.append(item.entry, includeOriginal: settings.saveOriginal) }
         }
         history = store.history
+    }
+
+    /// Words the keyboard learned from corrections made in a text field: they join My words.
+    func importLearnedWords() {
+        let waiting = Kit.drainLearned()
+        if waiting.isEmpty { return }
+        var added = false
+        for c in waiting where !store.corrections.contains(where: { Kit.same($0, c) }) {
+            if store.saveCorrection(Correction(heard: c.heard, meant: c.meant, note: c.note, always: false)) != nil { added = true }
+        }
+        if added {
+            corrections = store.corrections
+            syncKeyboardConfig()
+        }
     }
 
     func say(_ message: String) {
@@ -614,6 +630,7 @@ final class AppModel: ObservableObject {
         Kit.clearLimits()
         Bridge.clearLast()
         Bridge.clearTyping()
+        _ = Kit.drainLearned()
         _ = Kit.drain()
         OnDevice.delete()
         whisperTest = ""

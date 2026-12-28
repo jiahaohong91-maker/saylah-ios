@@ -119,6 +119,8 @@ enum Bridge {
         var localMic: Bool = false
         /// Holding the mic key records until it is let go (only when recording inside the keyboard).
         var holdToTalk: Bool = true
+        /// A word corrected in the text field after a dictation is remembered.
+        var learnFixes: Bool = true
 
         init() {}
 
@@ -136,6 +138,7 @@ enum Bridge {
             words = (try? c.decodeIfPresent([String].self, forKey: .words)) ?? []
             localMic = (try? c.decodeIfPresent(Bool.self, forKey: .localMic)) ?? false
             holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? true
+            learnFixes = (try? c.decodeIfPresent(Bool.self, forKey: .learnFixes)) ?? true
         }
     }
 
