@@ -23,4 +23,8 @@ jobs:
         run: |
           swift --version
           set -o pipefail
-          swift test --package-path Packages/SayLahCore 2>&1 | tail -80
+          swift test --package-path Packages/SayLahCore 2>&1 | tee test.log | tail -80 || {
+            echo "---- what failed"
+            grep -E "error:|: failed|failed \(" test.log | head -80
+            exit 1
+          }
