@@ -65,8 +65,10 @@ iPhone, and note what happened for any that fail.
 - [ ] With mobile data and Wi-Fi off, dictation says it cannot reach Gemini and the keyboard keeps working
 - [ ] A dictation of over a minute shows live text all the way through
 - [ ] Dismissing the keyboard while it listens turns the orange microphone dot off within a few seconds
-- [ ] In WhatsApp, start dictating, then scroll the chat so the keyboard closes. Tap the message box again: what you said is typed, with Undo
-- [ ] The same, but tapping the message box of a different chat that has a draft in it: nothing is typed, and Last types it
+- [ ] In WhatsApp, start dictating, then scroll the chat so the keyboard closes (the orange dot goes off). Tap the message box again within a minute: the keyboard is listening again by itself, the timer carries on from where it was, and with live text on your earlier words are still shown. Say more, tap stop: both parts are typed as one piece
+- [ ] The same, but wait more than a minute before tapping the message box: the microphone stays off, the keyboard shows "Writing…", then types what you said, with Undo
+- [ ] The same, but tapping the message box of a different chat that has a draft in it: the microphone stays off, nothing is typed, and Last types it
+- [ ] Tap stop, then scroll so the keyboard closes while it shows "Writing…". Tap the message box again: what you said is typed
 - [ ] The dictation shows in the app's History the next time you open SayLah
 - [ ] A 90-second dictation still comes back (the keyboard has little memory)
 - [ ] Typing stays smooth after several dictations, and the keyboard does not disappear by itself

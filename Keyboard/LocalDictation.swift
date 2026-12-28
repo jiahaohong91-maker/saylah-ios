@@ -63,6 +63,26 @@ final class LocalDictation {
     /// kept and typed when the keyboard is back.
     var keyboardGone = false
 
+    /// A recording that was paused part-way: handed back by `pause`, and either
+    /// carried on by `start(style:carrying:)` or written up as it is by `writeUp`.
+    struct Carried {
+        var pcm: Data
+        var style: String
+        /// The live text as it stood at the pause, to show again at once.
+        var shown = ""
+        /// The same once the streaming model has settled it, a moment later.
+        var settled: Task<String, Never>?
+
+        var seconds: Double { Double(pcm.count) / (WebAudioCapture.sampleRate * 2) }
+    }
+    /// The live text of the part recorded before a pause.
+    private var shownBefore = ""
+    private var settledBefore: Task<String, Never>?
+
+    private static func joined(_ a: String, _ b: String) -> String {
+        [a, b].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     /// A keyboard has far less memory than an app, so its recordings are shorter.
     static let longestSeconds = 120.0
 
@@ -88,14 +108,21 @@ final class LocalDictation {
 
     private var seconds: Double { Double(pcm.count) / (WebAudioCapture.sampleRate * 2) }
 
-    func start(style: String) {
+    /// Starts listening. With `carrying`, it carries on a recording that `pause` set aside.
+    func start(style: String, carrying: Carried? = nil) {
         guard phase == .idle else { return }
-        self.style = style
-        pcm = Data()
+        self.style = carrying?.style ?? style
+        pcm = carrying?.pcm ?? Data()
         job += 1
         tidying = false
         keyboardGone = false
+        shownBefore = carrying?.shown ?? ""
+        settledBefore = carrying?.settled
         startLiveText()
+        if liveActive, !shownBefore.isEmpty {
+            liveText = shownBefore
+            onLive?()
+        }
         phase = .starting
         if source.isReady { source.start() }
         // If the recorder never starts, give up and let the app record instead.
@@ -134,7 +161,59 @@ final class LocalDictation {
         pcm = Data()
         let live = caption
         caption = nil
-        Task { await self.transcribe(audio, live: live, job: current) }
+        let before = settledBefore
+        Task { await self.transcribe(audio, live: live, before: before, job: current) }
+    }
+
+    /// Stops listening but keeps the recording, to be carried on or written up
+    /// later. Nil when there is nothing worth keeping yet.
+    func pause() -> Carried? {
+        guard phase == .listening else {
+            cancel()
+            return nil
+        }
+        source.stop()
+        startTimer?.invalidate()
+        var kept: Carried?
+        if seconds >= 0.4 {
+            let shown = liveText
+            var settled = settledBefore
+            if let live = caption {
+                // The streaming model settles its last words a moment after the sound ends.
+                let before = settledBefore
+                let fallback = shown
+                settled = Task { @MainActor in
+                    let earlier = await before?.value ?? ""
+                    let last = await live.finish(wait: 1.5)
+                    let all = LocalDictation.joined(earlier, last)
+                    return all.isEmpty ? fallback : all
+                }
+                caption = nil
+            }
+            kept = Carried(pcm: pcm, style: style, shown: shown, settled: settled)
+        }
+        job += 1
+        pcm = Data()
+        endLiveText()
+        shownBefore = ""
+        settledBefore = nil
+        phase = .idle
+        return kept
+    }
+
+    /// Writes up a paused recording as it is, with no more listening.
+    /// `typedLater`: the text is not typed early, because the keyboard decides where it goes.
+    func writeUp(_ carried: Carried, typedLater: Bool) {
+        guard phase == .idle else { return }
+        style = carried.style
+        job += 1
+        tidying = false
+        keyboardGone = typedLater
+        shownBefore = ""
+        settledBefore = nil
+        phase = .writing
+        let current = job
+        Task { await self.transcribe(carried.pcm, live: nil, before: carried.settled, job: current) }
     }
 
     /// Drops the recording without sending anything.
@@ -144,6 +223,8 @@ final class LocalDictation {
         startTimer?.invalidate()
         pcm = Data()
         endLiveText()
+        shownBefore = ""
+        settledBefore = nil
         phase = .idle
         source.stop()
     }
@@ -157,7 +238,7 @@ final class LocalDictation {
         let made = LiveCaption(socket: make())
         made.onText = { [weak self, weak made] text in
             guard let self = self, let made = made, self.caption === made else { return }
-            self.liveText = text
+            self.liveText = LocalDictation.joined(self.shownBefore, text)
             self.onLive?()
         }
         made.onFailed = { [weak self, weak made] in
@@ -166,6 +247,7 @@ final class LocalDictation {
             self.caption = nil
             self.liveActive = false
             self.liveText = ""
+            self.shownBefore = ""
             self.onLive?()
         }
         caption = made
@@ -199,7 +281,8 @@ final class LocalDictation {
     private func sourceStarted() {
         guard phase == .starting else { return }
         startTimer?.invalidate()
-        startedAt = Date()
+        // A recording that is carried on keeps counting from where it paused.
+        startedAt = Date().addingTimeInterval(-seconds)
         level = 0
         phase = .listening
     }
@@ -244,7 +327,8 @@ final class LocalDictation {
 
     // MARK: writing it up
 
-    private func transcribe(_ audio: Data, live: LiveCaption?, job current: Int) async {
+    /// `before`: the settled live text of the part recorded before a pause, if there was one.
+    private func transcribe(_ audio: Data, live: LiveCaption?, before: Task<String, Never>?, job current: Int) async {
         guard let pack = Kit.read(), !pack.key.isEmpty else {
             live?.cancel()
             finishWithProblem("Open the SayLah app once so the keyboard can use your Gemini key.", job: current)
@@ -286,13 +370,18 @@ final class LocalDictation {
         // The live text is settled a fraction of a second after speech ends.
         // With "type at once" on, it goes in right away and the tidied version replaces it when ready.
         let heardTask = Task { @MainActor [weak self] () -> String in
-            guard let live = live else { return "" }
-            let settled = await live.finish(wait: 1.5)
-            let heard = TextRules.applyAlways(settled, corrections: pack.corrections).trimmingCharacters(in: .whitespacesAndNewlines)
+            if live == nil && before == nil { return "" }
+            let earlier = await before?.value ?? ""
+            var settled = ""
+            if let live = live { settled = await live.finish(wait: 1.5) }
+            let heard = TextRules.applyAlways(LocalDictation.joined(earlier, settled), corrections: pack.corrections)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             guard let self = self, self.job == current else { return heard }
-            self.liveText = heard
-            self.onLive?()
-            if s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing, !self.keyboardGone {
+            if live != nil {
+                self.liveText = heard
+                self.onLive?()
+            }
+            if live != nil, s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing, !self.keyboardGone {
                 let out = spaced(heard)
                 self.early = (current, out)
                 self.tidying = true

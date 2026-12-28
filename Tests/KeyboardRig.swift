@@ -80,6 +80,8 @@ final class KeyboardRig {
 
         // Nothing is left over from a keyboard an earlier test closed mid-dictation.
         KeyboardViewController.forgetHeld()
+        KeyboardViewController.forgetPaused()
+        KeyboardViewController.pausedFile = folder.appendingPathComponent("paused.pcm")
         keyboard.defaults = UserDefaults(suiteName: suite) ?? UserDefaults.standard
         keyboard.proxyOverride = field
         keyboard.fullAccessOverride = true
@@ -103,6 +105,7 @@ final class KeyboardRig {
         keyboard.dropDictation()
         hide()
         KeyboardViewController.forgetHeld()
+        KeyboardViewController.forgetPaused()
         keyboard.view.removeFromSuperview()
         Bridge.overrideDirectory = nil
         Bridge.signalPrefixOverride = nil

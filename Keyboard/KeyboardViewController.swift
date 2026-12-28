@@ -103,19 +103,43 @@ final class KeyboardViewController: UIInputViewController {
     /// What was being heard or written up when the keyboard went out of sight.
     /// Kept in memory only, and only until the keyboard is back.
     struct HeldDictation {
+        /// When its write-up began: a Last newer than this is its text.
         var at = Date()
+        /// When the keyboard closed on it.
+        var closedAt = Date()
         /// What sat before the cursor, to tell whether the keyboard is back in the same place.
         var before = ""
         var document: UUID?
+        /// False when nothing is known about where it was being dictated.
+        var placeKnown = true
         /// Why it could not be written up, if it could not.
         var problem: String?
     }
+    /// A recording the keyboard closed on while it was still listening. Back in
+    /// the same place soon enough, listening carries on by itself; otherwise
+    /// it is written up as it stands. Kept in memory, with the sound also in a
+    /// file in case iOS ends the keyboard before it is back.
+    struct PausedDictation {
+        var carried: LocalDictation.Carried
+        var at = Date()
+        var before = ""
+        var document: UUID?
+    }
+    static var paused: PausedDictation?
+    static var pausedFile = FileManager.default.temporaryDirectory.appendingPathComponent("saylah-paused.pcm")
+    /// Back within this long, listening carries on without a tap.
+    static let resumeSeconds = 60.0
+    /// A paused recording found on disk older than this is thrown away unheard.
+    static let pausedFileSeconds = 3600.0
+    private var lookedForPausedFile = false
     /// Shared by every keyboard in this process: iOS may make a new one each time the keyboard shows.
     static var held: HeldDictation?
     /// Asks iOS to let the write-up finish after the keyboard has closed.
     private static var heldWork: DispatchSemaphore?
     /// Back in the same place within this long, the words are typed without asking.
     static let heldTypeSeconds = 180.0
+    /// Straight after the keyboard appears, the app may not have said yet what is in its text field.
+    static let settleSeconds = 0.3
     /// The held dictation is still being written up.
     private var heldWaiting = false
     /// The keyboard is on screen, and since when.
@@ -206,6 +230,12 @@ final class KeyboardViewController: UIInputViewController {
         }
         showing = true
         shownAt = Date()
+        lookedForPausedFile = false
+        // Once the app has said what is in its text field, carry on or type what the keyboard closed on.
+        DispatchQueue.main.asyncAfter(deadline: .now() + KeyboardViewController.settleSeconds + 0.02) { [weak self] in
+            self?.settlePaused()
+            self?.settleHeld()
+        }
         fullAccessNow = nil
         loadConfig()
         loadTypingTimes()
@@ -221,6 +251,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        settlePaused()
         settleHeld()
         releaseEdgeTouches()
         // Load the dictionaries now, not on the first key.
@@ -289,10 +320,8 @@ final class KeyboardViewController: UIInputViewController {
             case .starting:
                 local.cancel()
             case .listening:
-                local.keyboardGone = true
-                local.stop()
-                // Too short a recording is dropped by `stop` itself.
-                if local.phase == .writing { holdDictation() }
+                // Too short a recording is dropped by `pause` itself.
+                if let carried = local.pause() { pauseDictation(carried) }
             case .writing:
                 local.keyboardGone = true
                 holdDictation()
@@ -306,6 +335,7 @@ final class KeyboardViewController: UIInputViewController {
     func dropDictation() {
         local?.cancel()
         KeyboardViewController.forgetHeld()
+        KeyboardViewController.forgetPaused()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -1454,7 +1484,10 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardViewController.forgetHeld()
         heldWaiting = false
         noteDictationPlace()
-        local.start(style: style)
+        // A tap on the mic before the keyboard has carried on by itself carries on all the same.
+        let waiting = KeyboardViewController.paused
+        KeyboardViewController.forgetPaused()
+        local.start(style: style, carrying: waiting?.carried)
     }
 
     private func noteDictationPlace() {
@@ -1468,13 +1501,84 @@ final class KeyboardViewController: UIInputViewController {
     /// written up all the same and typed when the keyboard is back.
     private func holdDictation() {
         KeyboardViewController.forgetHeld()
-        KeyboardViewController.held = HeldDictation(at: Date(), before: dictationBefore, document: dictationDocument, problem: nil)
+        KeyboardViewController.held = HeldDictation(before: dictationBefore, document: dictationDocument)
         // iOS may pause a keyboard that is out of sight; ask for the time to finish.
         let done = DispatchSemaphore(value: 0)
         KeyboardViewController.heldWork = done
         ProcessInfo.processInfo.performExpiringActivity(withReason: "Writing up a dictation") { expired in
             if !expired { _ = done.wait(timeout: .now() + 28) }
         }
+    }
+
+    /// The keyboard is going out of sight while it listens. The microphone
+    /// stops, and the recording waits to be carried on.
+    private func pauseDictation(_ carried: LocalDictation.Carried) {
+        KeyboardViewController.forgetHeld()
+        KeyboardViewController.paused = PausedDictation(carried: carried, before: dictationBefore, document: dictationDocument)
+        try? carried.pcm.write(to: KeyboardViewController.pausedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func forgetPaused() {
+        paused = nil
+        try? FileManager.default.removeItem(at: pausedFile)
+    }
+
+    private func isSamePlace(before: String, document: UUID?) -> Bool {
+        (document != nil && document == proxy.documentIdentifier) || (proxy.documentContextBeforeInput ?? "") == before
+    }
+
+    /// The keyboard is back after closing on a recording: carry on listening,
+    /// or write up what there is.
+    private func settlePaused() {
+        guard showing, Date().timeIntervalSince(shownAt) >= KeyboardViewController.settleSeconds else { return }
+        if let paused = KeyboardViewController.paused {
+            guard let local = prepareLocalMic(config: config) else {
+                // Recording inside the keyboard has been switched off since: nothing can be done with it here.
+                KeyboardViewController.forgetPaused()
+                return
+            }
+            guard local.phase == .idle else { return }
+            KeyboardViewController.forgetPaused()
+            lookedForPausedFile = true
+            let age = Date().timeIntervalSince(paused.at)
+            // With the app's own microphone ready, the mic button belongs to the app: do not start a second recorder.
+            let state = Bridge.readState()
+            let appHasMic = state.isAlive && state.micReady
+            if age <= KeyboardViewController.resumeSeconds, !appHasMic, isSamePlace(before: paused.before, document: paused.document) {
+                KeyboardViewController.forgetHeld()
+                heldWaiting = false
+                noteUntil = Date.distantPast
+                waitingForApp = false
+                commitPinyinRaw()
+                noteDictationPlace()
+                local.start(style: paused.carried.style, carrying: paused.carried)
+                signalFeedback()
+                refreshStatus()
+            } else {
+                writeUpPaused(paused.carried, closedAt: paused.at, before: paused.before, document: paused.document, placeKnown: true, with: local)
+            }
+            return
+        }
+        // iOS ended the keyboard while a recording waited: its sound is still on disk.
+        guard !lookedForPausedFile else { return }
+        lookedForPausedFile = true
+        let url = KeyboardViewController.pausedFile
+        guard let made = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return }
+        let pcm = (try? Data(contentsOf: url)) ?? Data()
+        KeyboardViewController.forgetPaused()
+        let carried = LocalDictation.Carried(pcm: pcm, style: style)
+        guard Date().timeIntervalSince(made) < KeyboardViewController.pausedFileSeconds, carried.seconds >= 0.4,
+              let local = prepareLocalMic(config: config), local.phase == .idle else { return }
+        writeUpPaused(carried, closedAt: made, before: "", document: nil, placeKnown: false, with: local)
+    }
+
+    /// Too late, or somewhere else, to carry on: the recording is written up as it stands.
+    private func writeUpPaused(_ carried: LocalDictation.Carried, closedAt: Date, before: String, document: UUID?, placeKnown: Bool, with local: LocalDictation) {
+        KeyboardViewController.forgetHeld()
+        KeyboardViewController.held = HeldDictation(at: Date(), closedAt: closedAt, before: before, document: document, placeKnown: placeKnown)
+        local.writeUp(carried, typedLater: true)
+        heldWaiting = true
+        refreshStatus()
     }
 
     private static func heldWorkEnded() {
@@ -1504,7 +1608,7 @@ final class KeyboardViewController: UIInputViewController {
             if KeyboardViewController.held == nil { heldWaiting = false }
             return
         }
-        let age = Date().timeIntervalSince(held.at)
+        let age = Date().timeIntervalSince(held.closedAt)
         if let problem = held.problem {
             KeyboardViewController.forgetHeld()
             heldWaiting = false
@@ -1513,7 +1617,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         guard let last = Bridge.readLast(), last.at >= held.at.timeIntervalSince1970 else {
             // Still being written up. A write-up never takes this long, so stop waiting.
-            if age > 120 && local?.phase != .writing {
+            if Date().timeIntervalSince(held.at) > 120 && local?.phase != .writing {
                 KeyboardViewController.forgetHeld()
                 heldWaiting = false
             } else if !heldWaiting {
@@ -1522,16 +1626,14 @@ final class KeyboardViewController: UIInputViewController {
             }
             return
         }
-        // Straight after the keyboard appears, the app may not have said yet what is in its text field.
-        guard Date().timeIntervalSince(shownAt) >= 0.3 else {
+        guard Date().timeIntervalSince(shownAt) >= KeyboardViewController.settleSeconds else {
             heldWaiting = true
             return
         }
         KeyboardViewController.forgetHeld()
         heldWaiting = false
         lastDictation = last
-        let sameDocument = held.document != nil && held.document == proxy.documentIdentifier
-        let samePlace = sameDocument || (proxy.documentContextBeforeInput ?? "") == held.before
+        let samePlace = held.placeKnown && isSamePlace(before: held.before, document: held.document)
         if age <= KeyboardViewController.heldTypeSeconds && samePlace {
             typeDictation(last.text)
             flash("Typed what you said before the keyboard closed.", seconds: 4)
@@ -1668,6 +1770,7 @@ final class KeyboardViewController: UIInputViewController {
             defaults.set(result.id, forKey: "lastResultID")
             typeDictation(result.text)
         }
+        if KeyboardViewController.paused != nil || !lookedForPausedFile { settlePaused() }
         if KeyboardViewController.held != nil || heldWaiting { settleHeld() }
         refreshStatus()
     }
