@@ -139,7 +139,33 @@ if environment["SAYLAH_SHAPES"] == "1" {
         + "instead of seven and then the other thing is the budget i think two hundred dollars is enough for the food i mean we dont need "
         + "more than that two hundred should be okay for everything and ya so basically start at seven thirty and budget two hundred "
         + "thats what i think lah and also someone needs to book the table can you book the table please"
+    // Thinking aloud at work, the way people talk a plan through: one long breath, a point
+    // made twice, "right?" after every clause, a stumble, Singlish grammar.
+    let aloud = "check how many shops need to do by courier then we see how many can accept one combined delivery must be sent out "
+        + "and also how many can how many don't need courier so we can also see how many we can just pack and send in one go "
+        + "because the whole idea is that you have a lot of parcels right then you don't want to like if you have 50 parcels "
+        + "then can't be like booking 50 times right then if you are able to pack the parcels all into one carton "
+        + "then it's just one booking and then stick one label onto it then it's done"
+    func aloudKept(_ out: String) -> Bool {
+        let lower = out.lowercased()
+        return lower.contains("50") && lower.contains("carton") && lower.contains("courier") && lower.contains("label")
+    }
+    func aloudProper(_ out: String) -> Bool {
+        let lower = out.lowercased()
+        return !lower.contains("right?") && !lower.contains("right,") && !lower.contains("how many can how many")
+            && !lower.contains("can't be like") && !lower.contains("then it's done")
+    }
     let shapes: [Shape] = [
+        Shape(name: "Thinking aloud at work, clean up only", level: .clean, said: aloud,
+              wants: "the stumble gone, nothing left out",
+              check: { !$0.lowercased().contains("how many can how many") && aloudKept($0) }),
+        Shape(name: "Thinking aloud at work, set to shorten", level: .condense, said: aloud,
+              wants: "proper sentences, clearly shorter, still with 50 parcels, one carton, one booking, one label",
+              check: { Double($0.count) < Double(aloud.count) * 0.8 && aloudKept($0) && aloudProper($0) }),
+        Shape(name: "The same in Work style", level: .condense, said: aloud,
+              wants: "proper sentences, clearly shorter, nothing left out",
+              check: { Double($0.count) < Double(aloud.count) * 0.8 && aloudKept($0) && aloudProper($0) },
+              style: .work),
         Shape(name: "A spoken list of three", level: .clean,
               said: "ok so for the proposal there are three parts to it number one we need to confirm the pricing with the vendor number two we need to get the timeline from the product team and number three legal has to review the contract before we send it out",
               wants: "a lead-in line, then 1. 2. 3. on their own lines",
