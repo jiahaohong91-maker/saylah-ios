@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import SayLahCore
 
 /// Who listens to a recording, and what is typed when things go wrong.
