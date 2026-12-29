@@ -261,8 +261,10 @@ enum OnDevice {
         makeModel != nil && isDownloaded && read().keyboardUse == .works
     }
 
-    /// Below this much memory left, loading Whisper is not attempted at all.
-    static let keyboardNeedsMB = 300
+    /// Below this much memory left, loading Whisper is not attempted at all. Set low on
+    /// purpose: much of the model is mapped from its file, so the trial, not this
+    /// figure, decides whether it really fits. This only rules out the hopeless case.
+    static let keyboardNeedsMB = 150
 
     /// Call when the keyboard starts. A busy mark left by an earlier run means
     /// iOS closed the keyboard while Whisper was in use.

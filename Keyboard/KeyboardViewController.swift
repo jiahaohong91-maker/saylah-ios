@@ -1891,7 +1891,11 @@ final class KeyboardViewController: UIInputViewController {
     /// app, so this walks up to the host application object, the approach
     /// other dictation keyboards use.
     @discardableResult
+    /// Stands in for opening the app, in tests that must not really start it.
+    var openAppOverride: ((String) -> Bool)?
+
     private func openApp(path: String) -> Bool {
+        if let override = openAppOverride { return override(path) }
         guard let url = URL(string: "\(Bridge.urlScheme)://\(path)") else { return false }
         var responder: UIResponder? = self
         while let r = responder {

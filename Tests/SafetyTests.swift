@@ -287,6 +287,11 @@ final class SafetyTests: XCTestCase {
         defer { close(rig) }
 
         // Whisper is to hear everything, and it has not been shown to run in the keyboard.
+        var asked: [String] = []
+        rig.keyboard.openAppOverride = { path in
+            asked.append(path)
+            return true
+        }
         var config = SayLah.Bridge.readConfig()
         config.soundStaysHere = true
         SayLah.Bridge.writeConfig(config)
@@ -294,6 +299,8 @@ final class SafetyTests: XCTestCase {
         XCTAssertFalse(OnDevice.usableInKeyboard)
         rig.tapMic()
         XCTAssertFalse(mic.isCapturing, "the keyboard does not record what it could only send to Gemini")
+        XCTAssertEqual(asked.count, 1, "it asks the app, where Whisper can run, to record instead")
+        XCTAssertTrue(asked.first?.hasPrefix("dictate") ?? false, asked.first ?? "")
         await pause(0.5)
         XCTAssertEqual(rig.field.text, "")
 
