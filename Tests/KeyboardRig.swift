@@ -67,6 +67,13 @@ final class KeyboardRig {
         Bridge.overrideDirectory = folder
         Bridge.signalPrefixOverride = isolatedSignals ? "saylah-test-\(id)" : nil
         suite = "saylah-kb-\(id)"
+        // The tests written before the quick tidy came first expect the recording's own
+        // write-up to be what is typed; the stand-in Gemini answers well within this wait.
+        // SlowGeminiTests sets the waits it is about, the real default included.
+        LocalDictation.quickSeconds = 3.5
+        LocalDictation.slowSeconds = 8.0
+        KeyboardViewController.swapWithinSeconds = 8.0
+        KeyboardViewController.forgetUnsent()
 
         let frame = CGRect(x: 0, y: 0, width: width, height: 266)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
@@ -109,6 +116,7 @@ final class KeyboardRig {
         hide()
         KeyboardViewController.forgetHeld()
         KeyboardViewController.forgetPaused()
+        KeyboardViewController.forgetUnsent()
         keyboard.view.removeFromSuperview()
         Bridge.overrideDirectory = nil
         Bridge.signalPrefixOverride = nil

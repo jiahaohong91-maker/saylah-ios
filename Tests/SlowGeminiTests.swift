@@ -29,6 +29,22 @@ struct UnevenGemini: HTTPTransport {
     }
 }
 
+/// No signal until `online` is set, as in a lift or on a plane.
+final class PatchyGemini: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var up = false
+    var online: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return up }
+        set { lock.lock(); up = newValue; lock.unlock() }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        if !online { throw URLError(.notConnectedToInternet) }
+        return try await FakeGeminiTransport().send(request)
+    }
+}
+
 /// The keyboard does not sit on "Writing…" while a slow model thinks.
 @MainActor
 final class SlowGeminiTests: XCTestCase {
@@ -41,21 +57,22 @@ final class SlowGeminiTests: XCTestCase {
         XCTAssertTrue(condition(), "timed out waiting for: \(what)", file: file, line: line)
     }
 
-    private func makeRig(_ gemini: UnevenGemini) -> KeyboardRig {
-        LocalDictation.quickSeconds = 0.9
-        LocalDictation.slowSeconds = 2.0
+    /// `quick`: how long the best model is waited for before the quick tidy is typed.
+    private func makeRig(_ gemini: HTTPTransport, quick: Double = 0.9, live: Bool = true) -> KeyboardRig {
         let rig = KeyboardRig { keyboard in
             keyboard.localMicAllowed = true
             keyboard.audioSourceOverride = FakeMicrophone()
             keyboard.geminiOverride = GeminiClient(transport: gemini, base: "")
-            keyboard.liveSocketOverride = { FakeLiveSocket() as LiveSocket }
+            if live { keyboard.liveSocketOverride = { FakeLiveSocket() as LiveSocket } }
         }
+        LocalDictation.quickSeconds = quick
+        LocalDictation.slowSeconds = 2.0
         SayLah.Bridge.overrideDirectory = rig.folder
         let app = AppModel.shared
         app.finishSetupForTests()
         app.update {
             $0.keyboardMic = true
-            $0.liveText = true
+            $0.liveText = live
             $0.typeLiveFirst = false
             $0.onDevice = .off
         }
@@ -65,8 +82,9 @@ final class SlowGeminiTests: XCTestCase {
     }
 
     private func close(_ rig: KeyboardRig) {
-        LocalDictation.quickSeconds = 3.5
+        LocalDictation.quickSeconds = 0
         LocalDictation.slowSeconds = 8.0
+        KeyboardViewController.swapWithinSeconds = 8.0
         let app = AppModel.shared
         app.update {
             $0.liveText = true
@@ -178,5 +196,68 @@ final class SlowGeminiTests: XCTestCase {
         XCTAssertEqual(rig.status, "Typed. Tidying…")
         XCTAssertTrue(outcomes.last?.hasPrefix("Gemini had not answered after") ?? false, outcomes.last ?? "")
         await waitUntil("the tidied text takes its place") { rig.field.text == self.better }
+    }
+
+    // MARK: as shipped: the words first, the second hearing after
+
+    func testAsShippedTheTidiedWordsAreTypedWithoutWaitingForTheRecording() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 2.5), quick: 0)
+        defer { close(rig) }
+
+        await speak(rig)
+        let stopped = Date()
+        await waitUntil("the tidied words are typed", timeout: 2) { !rig.field.text.isEmpty }
+        XCTAssertLessThan(Date().timeIntervalSince(stopped), 1.5, "typed long before the recording is written up")
+        XCTAssertEqual(rig.field.text, quick)
+        await waitUntil("the second hearing takes its place") { rig.field.text == self.better }
+        XCTAssertEqual(outcomes.last, "The quick tidy was swapped for the better text.")
+    }
+
+    func testABetterTextThatComesLateDoesNotChangeWhatIsBeingRead() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 2.5), quick: 0)
+        defer { close(rig) }
+        KeyboardViewController.swapWithinSeconds = 1.0
+
+        await speak(rig)
+        await waitUntil("the tidied words are typed", timeout: 2) { rig.field.text == self.quick }
+        await waitUntil("the better text arrives") { self.outcomes.last?.hasPrefix("The quick tidy stays: the better text came more than") ?? false }
+        XCTAssertEqual(rig.field.text, quick, "untouched, but too long after: it is left as it is")
+        XCTAssertEqual(Bridge.readLast()?.text, better, "and the better text is under Last")
+    }
+
+    // MARK: no signal at all
+
+    func testWithNoSignalTheRecordingIsKeptAndOneTapSendsItAgain() async throws {
+        guard ready else { return }
+        let gemini = PatchyGemini()
+        let rig = makeRig(gemini, live: false)
+        defer { close(rig) }
+        let last = rig.keyboard.lastButton
+
+        // 1. No signal: nothing can be typed, and the keyboard says the recording is kept.
+        rig.tapMic()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        rig.tapMic()
+        await waitUntil("the keyboard says it is kept") { rig.status.contains("Your recording is kept: tap Retry") }
+        XCTAssertEqual(rig.field.text, "")
+        XCTAssertTrue(KeyboardViewController.hasUnsent)
+        XCTAssertEqual(outcomes.last, "Nothing typed: Could not reach Gemini. Check your internet connection. Your recording is kept: tap Retry when you have signal.")
+        await waitUntil("Retry is offered where Last would be", timeout: 9) { !last.isHidden && last.title(for: .normal) == "Retry" }
+
+        // 2. Still no signal: Retry keeps it again.
+        last.sendActions(for: .touchUpInside)
+        XCTAssertEqual(rig.status, "Writing…")
+        await waitUntil("it is kept again") { rig.status.contains("Your recording is kept") && KeyboardViewController.hasUnsent }
+        XCTAssertEqual(rig.field.text, "")
+
+        // 3. Signal is back: one tap and it is typed, and the button is Last again.
+        gemini.online = true
+        await waitUntil("Retry is offered", timeout: 9) { !last.isHidden && last.title(for: .normal) == "Retry" }
+        last.sendActions(for: .touchUpInside)
+        await waitUntil("the words are typed") { rig.field.text == self.better }
+        XCTAssertFalse(KeyboardViewController.hasUnsent)
+        XCTAssertEqual(last.title(for: .normal), "Last")
     }
 }

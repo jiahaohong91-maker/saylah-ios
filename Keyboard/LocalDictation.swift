@@ -37,6 +37,8 @@ final class LocalDictation {
     /// The live text, typed the moment speech ends while the tidied version is still being written.
     var onEarlyText: ((String) -> Void)?
     /// The tidied version of text that `onEarlyText` already typed.
+    /// Gemini could not be reached and nothing was typed: the recording and its style, to be tried again.
+    var onUnsent: ((Data, String) -> Void)?
     /// `quiet`: what was typed early was already tidied, so if the better text cannot go in, nothing need be said.
     var onBetterText: ((_ early: String, _ better: String, _ quiet: Bool) -> Void)?
     /// Something worth telling the user that is not a failure.
@@ -92,8 +94,10 @@ final class LocalDictation {
     /// How long one Gemini model is given to answer before the next is tried.
     /// A long recording takes longer to write up, so it is given longer.
     static func answerSeconds(forRecording seconds: Double) -> Double { min(60, max(20, 12 + seconds / 4)) }
-    /// With the best model still silent this long after the stop, the quick tidy is typed.
-    static var quickSeconds = 3.5
+    /// How long the best model is waited for before the quick tidy of the live text is typed.
+    /// Not at all: the live text is complete the moment the speaker stops, and tidying its
+    /// words takes a second or two, where hearing the recording again can take many.
+    static var quickSeconds = 0.0
     /// With nothing at all from Gemini this long after the stop, the live text is typed as heard.
     static var slowSeconds = 8.0
     /// When the best model is slow, type a quick tidy of the live text rather than wait (see `transcribe`).
@@ -618,6 +622,13 @@ final class LocalDictation {
                     Bridge.noteOutcome("Kept the live text, untidied. \(error.localizedDescription)")
                     onNote?("Kept the live text. \(error.localizedDescription)")
                 }
+                return
+            }
+            // Gemini was out of reach, not the recording at fault: it is kept, to be sent again with one tap.
+            if let problem = error as? GeminiError, [.network, .timeout, .busy, .quota].contains(problem.kind),
+               current == job, !keyboardGone, let onUnsent = onUnsent {
+                onUnsent(audio, o.style.rawValue)
+                finishWithProblem(error.localizedDescription + " Your recording is kept: tap Retry when you have signal.", job: current)
                 return
             }
             finishWithProblem(error.localizedDescription, job: current)

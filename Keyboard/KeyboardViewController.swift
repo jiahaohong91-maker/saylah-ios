@@ -142,6 +142,65 @@ final class KeyboardViewController: UIInputViewController {
     /// A paused recording found on disk older than this is thrown away unheard.
     static let pausedFileSeconds = 3600.0
     private var lookedForPausedFile = false
+    /// A recording Gemini could not be reached for. It waits on disk for a tap on Retry.
+    static var unsentFile = FileManager.default.temporaryDirectory.appendingPathComponent("saylah-unsent.pcm")
+    static let unsentSeconds = 3600.0
+    /// The better text replaces a quick tidy only if it comes within this long of it.
+    static var swapWithinSeconds = 8.0
+    /// When it was kept; nil when there is none. Read from the file once, then kept in step.
+    private static var unsentAt: Date?
+    private static var lookedForUnsent = false
+
+    static var hasUnsent: Bool {
+        if !lookedForUnsent {
+            lookedForUnsent = true
+            unsentAt = (try? FileManager.default.attributesOfItem(atPath: unsentFile.path))?[.modificationDate] as? Date
+        }
+        guard let at = unsentAt else { return false }
+        if Date().timeIntervalSince(at) < unsentSeconds { return true }
+        forgetUnsent()
+        return false
+    }
+
+    static func keepUnsent(_ audio: Data) {
+        do {
+            try audio.write(to: unsentFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            unsentAt = Date()
+            lookedForUnsent = true
+        } catch {
+            forgetUnsent()
+        }
+    }
+
+    static func forgetUnsent() {
+        try? FileManager.default.removeItem(at: unsentFile)
+        unsentAt = nil
+        lookedForUnsent = true
+    }
+
+    /// Sends the kept recording to Gemini again. False when there is none to send.
+    private func retryUnsent() -> Bool {
+        guard KeyboardViewController.hasUnsent else { return false }
+        let config = Bridge.readConfig()
+        guard let local = prepareLocalMic(config: config), local.phase == .idle else {
+            flash("Still busy… try Retry again in a moment.")
+            return true
+        }
+        guard let pcm = try? Data(contentsOf: KeyboardViewController.unsentFile), !pcm.isEmpty else {
+            KeyboardViewController.forgetUnsent()
+            refreshStatus()
+            return false
+        }
+        // If it fails again, it is kept again.
+        noteUntil = Date.distantPast
+        KeyboardViewController.forgetUnsent()
+        KeyboardViewController.forgetHeld()
+        noteDictationPlace()
+        local.writeUp(LocalDictation.Carried(pcm: pcm, style: defaults.string(forKey: "unsentStyle") ?? style), typedLater: false)
+        signalFeedback()
+        refreshStatus()
+        return true
+    }
     /// A paused recording waits for a tap on the mic: the keyboard cannot tell whether this is the same text field.
     private var pausedWaiting = false
     /// The dictation now being heard carries on a paused one.
@@ -1549,11 +1608,18 @@ final class KeyboardViewController: UIInputViewController {
         made.makeLiveSocket = makeSocket
         // Also shows or hides the panel: live text can stop working mid-recording.
         made.onLive = { [weak self] in self?.refreshStatus() }
-        made.onEarlyText = { [weak self] text in self?.typeDictation(text, early: true) }
+        made.onEarlyText = { [weak self] text in
+            KeyboardViewController.forgetUnsent()
+            self?.typeDictation(text, early: true)
+        }
         made.onBetterText = { [weak self] early, better, quiet in self?.replaceEarly(early, with: better, quiet: quiet) }
         made.onNote = { [weak self] message in self?.flash(message, seconds: 6) }
         made.onChange = { [weak self] in self?.refreshStatus() }
         made.onAudioAtRisk = { audio in KeyboardViewController.keepOnDisk(audio) }
+        made.onUnsent = { [weak self] audio, style in
+            KeyboardViewController.keepUnsent(audio)
+            self?.defaults.set(style, forKey: "unsentStyle")
+        }
         made.onLevel = { [weak self, weak made] in self?.meter.level = made?.level ?? 0 }
         made.onText = { [weak self] text in
             KeyboardViewController.heldWorkEnded()
@@ -1572,7 +1638,7 @@ final class KeyboardViewController: UIInputViewController {
                 self.localMicBroken = true
                 self.flash(message + " Tap the mic again to record in the SayLah app.", seconds: 7)
             } else {
-                self.flash(message, seconds: 5)
+                self.flash(message, seconds: message.count > 70 ? 8 : 5)
             }
         }
         source.attach(to: root)
@@ -1738,6 +1804,8 @@ final class KeyboardViewController: UIInputViewController {
             // The keyboard closed on it: it is typed by `settleHeld`, now or when the keyboard is back.
             settleHeld()
         } else {
+            // Something was said and typed since: an older recording that could not be sent is let go.
+            KeyboardViewController.forgetUnsent()
             typeDictation(text)
         }
     }
@@ -1814,6 +1882,8 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Types the most recent dictation again.
     @objc private func typeLastAgain() {
+        // A recording that could not be sent comes first: the button reads Retry while there is one.
+        if retryUnsent() { return }
         guard let last = Bridge.readLast() else { return }
         if let swap = waitingSwap {
             waitingSwap = nil
@@ -1885,9 +1955,12 @@ final class KeyboardViewController: UIInputViewController {
             let before = proxy.documentContextBeforeInput ?? ""
             let untouched = pendingEarly == early && lastKeyAt <= earlyAt
                 && KeyboardViewController.lengthOfEarlyText(early, in: before) != nil
-            guard untouched else {
+            // Text that changes long after it was typed is being read by then: it is left as it is.
+            let late = Date().timeIntervalSince(earlyAt) > KeyboardViewController.swapWithinSeconds
+            guard untouched, !late else {
                 if pendingEarly == early { pendingEarly = nil }
-                Bridge.noteOutcome("The quick tidy stays: the text had been sent, moved or edited by then. The better text is under Last.")
+                Bridge.noteOutcome(untouched ? "The quick tidy stays: the better text came more than \(Int(KeyboardViewController.swapWithinSeconds)) s after it. It is under Last."
+                                             : "The quick tidy stays: the text had been sent, moved or edited by then. The better text is under Last.")
                 refreshStatus()
                 return
             }
@@ -2232,7 +2305,13 @@ final class KeyboardViewController: UIInputViewController {
         meter.isHidden = !(listening && barFree)
         // While it writes, Cancel stops the wait: Gemini can take a long time when it is busy or out of reach.
         cancelButton.isHidden = !((listening || busy) && barFree)
-        lastButton.isHidden = !(barFree && !active && undoButton.isHidden && lastDictation != nil && fullAccess)
+        let unsent = KeyboardViewController.hasUnsent
+        let lastTitle = unsent ? "Retry" : "Last"
+        if lastButton.title(for: .normal) != lastTitle {
+            lastButton.setTitle(lastTitle, for: .normal)
+            lastButton.accessibilityLabel = unsent ? "Send the kept recording to Gemini again" : "Type the last dictation again"
+        }
+        lastButton.isHidden = !(barFree && !active && undoButton.isHidden && (lastDictation != nil || unsent) && fullAccess)
         // Live text takes the place of the keys while the keyboard is listening.
         let showLive = (here == .listening || here == .writing) && (local?.liveActive ?? false)
         if livePanel.isHidden == showLive {
