@@ -76,6 +76,17 @@ stops at once and nothing is typed or kept, but the sound sent up to that
 moment has already reached Google. Switch live text off and nothing is sent
 until you stop; the recording is then sent when you do.
 
+## Tidying on this iPhone
+
+Under Settings, "Tidy with" can be set to use the language model that Apple
+builds into iPhones with Apple Intelligence (iOS 26 or later), alone or
+together with Gemini. When that model tidies a dictation, the words are
+handled on your iPhone by iOS and are not sent to Gemini or to anyone else.
+With "This iPhone only", the words of a keyboard dictation are never sent to
+Gemini to be tidied; live text, if it is on, still sends the sound as you
+speak. With either "then" setting, the words go to Gemini only when the
+setting says Gemini is to tidy them.
+
 ## Whisper on this iPhone
 
 If you choose to download Whisper (Settings > Whisper on this iPhone), the

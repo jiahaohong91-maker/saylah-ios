@@ -42,7 +42,15 @@ Gemini API key. There is no server: everything else stays on the phone.
    have not touched or sent the message; if the keyboard cannot make that
    swap, it says so and the tidied text is under Last. If Gemini cannot be
    reached, the words simply stay as typed. The recording is not uploaded.
-   Two switches change this. With "Type it at once, tidy after" off, nothing
+   "Tidy with" chooses who does that tidying: Gemini (the default), the
+   language model Apple builds into iPhones with Apple Intelligence (iOS 26
+   or later; nothing is sent, no signal is needed, but it is a far smaller
+   model and an experiment here), or one and then the other. What the
+   iPhone's model returns is checked before it is used: an answer to the
+   message, a refusal or anything much longer or shorter than what was said
+   is turned away. Of Gemini's models, the one that answered last time is
+   asked first, and the next is asked as well after 0.7 seconds of silence.
+   Two switches change the rest. With "Type it at once, tidy after" off, nothing
    is typed until the tidied words are ready (a second or two), or after 8
    seconds the live text as heard. With "Hear the recording a second time"
    on, the recording also goes to Gemini's best model, which hears names and
@@ -100,6 +108,7 @@ over on a private repository. Run it before every TestFlight upload.
 | Whisper on the phone (4) | With a stand-in for the model: Whisper listens in the keyboard once the best Gemini models are used up and only the words go to Flash-Lite; with no signal the words are typed as heard; a keyboard that iOS closed twice stops trying and can be asked again; in the app, from downloaded to tested to deleted |
 | Learning from edits in the text field (4) | A name corrected letter by letter after a dictation is remembered when the message is sent, shown on the keyboard, and joins My words in the app; the same correction twice adds nothing; rewording, Undo and a different message teach nothing; two everyday words are remembered the second time; nothing is followed with the setting off |
 | Safety (11) | Another empty text field gets neither the microphone nor the words without a tap; Undo leaves text alone once it has changed; a dictation made in the app is typed only where it was asked for; a recording being carried on survives a microphone that will not restart; a write-up keeps a copy on disk and can be given up on; set to hear every dictation, Whisper's recordings are never uploaded and the keyboard hands over to the app; Delete all my data empties the keyboard's own lists; a touch that slides off the mic records nothing; delete undoes a correction made by a comma; the keyboard is lower on its side; the keyboard's inbox keeps no more sounds than the app |
+| Tidying on this iPhone (3) | Set to this iPhone only, the words are tidied with no request to Gemini at all; when the iPhone's model answers the message instead of tidying it, that is never typed and Gemini tidies; with Gemini out of reach and this iPhone second, the words are still tidied |
 | As shipped (3) | The words on show are typed within a fraction of a second of the stop, before any request is answered, the settled words are put right where they stand, and the tidied version then takes their place, with no request carrying the recording; with Gemini out of reach the words are typed all the same and nothing is kept for Retry; with "type at once" off the tidied words are typed once and the recording is still not sent |
 | A slow or silent Gemini, with the second hearing on (8) | As shipped, the tidied words are typed within a second or so of the stop, without waiting for the recording to be written up, and the second hearing then takes their place; a better text that comes late changes nothing; a quick tidy that was sent or edited is left alone without a word, with the better text under Last; if the recording cannot be written up the quick tidy stays; with nothing from Gemini at all the live text is typed rather than wait; with no signal the recording is kept, Retry is offered in place of Last, and one tap types it once there is signal |
 | Tidied text and the swap (3) | By default the first thing typed is the tidied text; with "Type it at once" on, the live text gives way to the tidied text, and when it cannot (the text changed, or the app shows the keyboard nothing) the keyboard says so and one tap on Last puts it in; how each dictation ended is noted for the app; the live text is found before the cursor even when the app shows only its end or changed a character inside it |

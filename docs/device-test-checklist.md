@@ -64,6 +64,11 @@ iPhone, and note what happened for any that fail.
 - [ ] In flight mode with live text on (start dictating, then switch flight mode on before you stop): the words are still typed the moment you stop, and the keyboard says "Kept the live text."
 - [ ] With "Hear the recording a second time" on and "Type it at once" off: tidied text appears within about 2 seconds with "Typed. Checking the recording…", and may change slightly within the next few seconds
 - [ ] The keyboard never shows "Writing…" for more than about 8 seconds
+- [ ] Settings > "Model on this iPhone" says Ready (it needs Apple Intelligence switched on in the iPhone's Settings)
+- [ ] "Tidy with" set to "This iPhone only": a dictation is typed, then tidied; Keyboard speed names "on this iPhone" and the seconds. Try a short message, a long one, a list, one with Mandarin, and one that is a question
+- [ ] The same in flight mode switched on just before stop: it is still tidied
+- [ ] "This iPhone, then Gemini": when the iPhone's model is turned away, Keyboard speed says "The first choice did not do it" and why
+- [ ] "Gemini only": Keyboard speed shows about 2 seconds, not 4, from the second dictation on
 - [ ] In flight mode with live text off: after a dictation the keyboard says the recording is kept, and the Last button reads Retry. Flight mode off, tap Retry: the text is typed
 - [ ] With a very weak signal: after about 8 seconds the live text is typed as heard, with "Typed. Tidying…"
 - [ ] With "Type it at once, tidy after" switched on: tapping the red button types the live text at once, and a second or two later the tidied version takes its place (status goes from "Typed. Tidying…" to "Typed"). If it does not, note what the keyboard says and what Keyboard speed lists

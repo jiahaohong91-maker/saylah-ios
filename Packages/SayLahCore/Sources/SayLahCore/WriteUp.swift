@@ -40,6 +40,11 @@ public enum WriteUp {
         public var problem = ""
         /// Models that were tried before the one that answered.
         public var fallbackFrom: [String] = []
+        /// The Gemini model that tidied the words, when one did.
+        public var tidyModel = ""
+        /// Why the first choice for tidying (Gemini, or the model on the phone) did not do it,
+        /// when the second choice did.
+        public var passedOver = ""
 
         public init(transcript: String, finalText: String, model: String, listener: Listener) {
             self.transcript = transcript
@@ -60,6 +65,8 @@ public enum WriteUp {
         ["zh", "yue"].contains(detected.lowercased()) ? "zh" : "en"
     }
 
+    /// How a write-up tidied by the language model on the phone is named.
+    public static let onPhoneName = "on this iPhone"
     public static let whisperNotHere = "Whisper is set to listen to every dictation, but it cannot run here, so the recording was not sent anywhere. Dictate in the SayLah app, or change this under Settings > Whisper on this iPhone."
     public static let whisperHeardNothing = "Whisper could not make out any words, and with Whisper set to listen to every dictation the recording is not sent to Gemini. Try again."
 
@@ -80,33 +87,82 @@ public enum WriteUp {
                            liveText: (@Sendable () async -> String)? = nil,
                            soundStaysHere: Bool = false,
                            wordsFirst: Bool = false, wordsWithin: TimeInterval = 45, hedgeWordsAfter: TimeInterval = 0,
+                           localTidy: (@Sendable (String) async throws -> String)? = nil, tidyModels: [String]? = nil,
                            timeout: TimeInterval = 90, budget: TimeInterval? = nil, now: Date = Date()) async throws -> Outcome {
         var limited: [String] = []
         func note(_ models: [String]) {
             for m in models where !limited.contains(m) { limited.append(m) }
         }
 
-        /// Gemini is given the words, not the sound, and returns them tidied.
+        /// The words, not the sound, are given to a model that returns them tidied: Gemini,
+        /// the model on the phone, or one and then the other, as the settings say.
         func tidy(_ heard: String, by listener: Listener, named name: String) async -> Outcome {
-            do {
-                // Words alone are quick to tidy: a model that has not answered by then will not.
-                let r = try await client.hedged(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
-                                                system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
-                                                hedgeAfter: hedgeWordsAfter, timeout: min(timeout, wordsWithin),
-                                                within: wordsWithin < 45 ? wordsWithin : budget.map { min($0, 45) })
-                note(r.dailyLimited)
-                // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
-                let final = words(r.finalText).isEmpty ? heard : r.finalText
-                var out = Outcome(transcript: words(r.transcript).isEmpty ? heard : r.transcript, finalText: final,
-                                  model: "\(name) + \(r.model)", listener: listener)
-                out.truncated = r.truncated
-                out.dailyLimited = limited
+            var phoneProblem = ""
+            func byPhone() async -> Outcome? {
+                guard let localTidy = localTidy else {
+                    phoneProblem = "The model on this iPhone is not available here."
+                    return nil
+                }
+                do {
+                    let text = try await localTidy(heard)
+                    guard !words(text).isEmpty else {
+                        phoneProblem = "The model on this iPhone returned nothing."
+                        return nil
+                    }
+                    var out = Outcome(transcript: heard, finalText: text, model: "\(name) + \(WriteUp.onPhoneName)", listener: listener)
+                    out.dailyLimited = limited
+                    return out
+                } catch {
+                    phoneProblem = error.localizedDescription
+                    return nil
+                }
+            }
+            func byGemini() async -> Outcome {
+                do {
+                    // Words alone are quick to tidy: a model that has not answered by then will not.
+                    let r = try await client.hedged(apiKey: apiKey, models: tidyModels ?? ModelPlan.tidyOrder(settings, limits: limits, now: now),
+                                                    system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
+                                                    hedgeAfter: hedgeWordsAfter, timeout: min(timeout, wordsWithin),
+                                                    within: wordsWithin < 45 ? wordsWithin : budget.map { min($0, 45) })
+                    note(r.dailyLimited)
+                    // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
+                    let final = words(r.finalText).isEmpty ? heard : r.finalText
+                    var out = Outcome(transcript: words(r.transcript).isEmpty ? heard : r.transcript, finalText: final,
+                                      model: "\(name) + \(r.model)", listener: listener)
+                    out.truncated = r.truncated
+                    out.dailyLimited = limited
+                    out.tidyModel = r.model
+                    return out
+                } catch {
+                    if let problem = error as? GeminiError { note(problem.dailyLimited) }
+                    var out = Outcome(transcript: heard, finalText: heard, model: name, listener: listener)
+                    out.tidied = false
+                    out.problem = error.localizedDescription
+                    out.dailyLimited = limited
+                    return out
+                }
+            }
+            switch settings.tidyBy {
+            case .gemini:
+                return await byGemini()
+            case .phoneThenGemini:
+                if let out = await byPhone() { return out }
+                var out = await byGemini()
+                out.passedOver = phoneProblem
                 return out
-            } catch {
-                if let problem = error as? GeminiError { note(problem.dailyLimited) }
+            case .geminiThenPhone:
+                let gemini = await byGemini()
+                if gemini.tidied { return gemini }
+                if var out = await byPhone() {
+                    out.passedOver = gemini.problem
+                    return out
+                }
+                return gemini
+            case .phone:
+                if let out = await byPhone() { return out }
                 var out = Outcome(transcript: heard, finalText: heard, model: name, listener: listener)
                 out.tidied = false
-                out.problem = error.localizedDescription
+                out.problem = phoneProblem
                 out.dailyLimited = limited
                 return out
             }

@@ -96,6 +96,7 @@ final class LocalDictation {
     /// How long one Gemini model is given to answer before the next is tried.
     /// A long recording takes longer to write up, so it is given longer.
     static func answerSeconds(forRecording seconds: Double) -> Double { min(60, max(20, 12 + seconds / 4)) }
+    static let tidyAnsweredKey = "tidyAnsweredLast"
     /// How long the best model is waited for before the quick tidy of the live text is typed.
     /// Not at all: the live text is complete the moment the speaker stops, and tidying its
     /// words takes a second or two, where hearing the recording again can take many.
@@ -104,7 +105,7 @@ final class LocalDictation {
     static var slowSeconds = 8.0
     /// Words are tidied in about a second. If the first model has not answered by then,
     /// the next is asked as well and the quicker answer is used.
-    static let hedgeSeconds = 1.2
+    static let hedgeSeconds = 0.7
     /// When the best model is slow, type a quick tidy of the live text rather than wait (see `transcribe`).
     var quickFirst = true
     /// What was typed early is already tidied (the quick version), not raw live text.
@@ -553,6 +554,26 @@ final class LocalDictation {
             }
         }
 
+        // The model on this iPhone tidies, first or second, when the settings say so.
+        var localTidy: (@Sendable (String) async throws -> String)?
+        if s.tidyBy.usesPhone {
+            let options = o
+            localTidy = { words in
+                // "Exact words" asks for no tidying: there is nothing for a model to do.
+                if options.level == .verbatim { return words }
+                // It writes more slowly than a server does, so a long message is given longer.
+                return try await LocalTidy.tidy(words, options: options, seconds: max(6, Double(words.count) / 50))
+            }
+        }
+        // Of Gemini's models for tidying, the one that answered last time is asked first: on
+        // the free tier one of them can sit on every request for an evening.
+        var tidyModels = ModelPlan.tidyOrder(s, limits: limits)
+        if let last = UserDefaults.standard.string(forKey: LocalDictation.tidyAnsweredKey),
+           let i = tidyModels.firstIndex(of: last), i > 0 {
+            tidyModels.insert(tidyModels.remove(at: i), at: 0)
+        }
+        let tidyOrder = tidyModels
+
         // Whisper on this iPhone, where the keyboard can run it and the settings allow it.
         var whisper: (@Sendable () async throws -> String)?
         if s.onDevice != .off, OnDevice.usableInKeyboard {
@@ -566,8 +587,10 @@ final class LocalDictation {
                                           soundStaysHere: s.onDevice == .always && OnDevice.isDownloaded,
                                           wordsFirst: wordsFirst, wordsWithin: wordsFirst ? min(30, max(10, answer / 2)) : 45,
                                           hedgeWordsAfter: LocalDictation.hedgeSeconds,
+                                          localTidy: localTidy, tidyModels: tidyOrder,
                                           timeout: answer, budget: answer * 2)
             Kit.noteDailyLimits(r.dailyLimited)
+            if !r.tidyModel.isEmpty { UserDefaults.standard.set(r.tidyModel, forKey: LocalDictation.tidyAnsweredKey) }
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: corrections)
             if current == job { finishedJob = current }
@@ -605,7 +628,8 @@ final class LocalDictation {
                 }
             }
             let took = "\(Int(Date().timeIntervalSince(began).rounded())) s"
-            let via = r.fallbackFrom.isEmpty ? "" : ", after no answer from " + r.fallbackFrom.joined(separator: ", ")
+            let via = (r.fallbackFrom.isEmpty ? "" : ", after no answer from " + r.fallbackFrom.joined(separator: ", "))
+                + (r.passedOver.isEmpty ? "" : ". The first choice did not do it: " + r.passedOver)
             if let typedEarly = typedEarly {
                 let unchanged = current == job
                 let quiet = earlyIsTidy

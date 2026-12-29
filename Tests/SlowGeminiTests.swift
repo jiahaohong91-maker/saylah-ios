@@ -9,8 +9,12 @@ import SayLahCore
 final class Tally: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
+    private var all = 0
     var sound: Int { lock.lock(); defer { lock.unlock() }; return count }
+    /// Every request, with or without a recording.
+    var requests: Int { lock.lock(); defer { lock.unlock() }; return all }
     func heardSound() { lock.lock(); count += 1; lock.unlock() }
+    func asked() { lock.lock(); all += 1; lock.unlock() }
 }
 
 struct UnevenGemini: HTTPTransport {
@@ -25,6 +29,7 @@ struct UnevenGemini: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> (Data, Int) {
         let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+        tally?.asked()
         if body.contains("inline_data") {
             tally?.heardSound()
             try? await Task.sleep(nanoseconds: UInt64(soundSeconds * 1_000_000_000))
@@ -70,7 +75,8 @@ final class SlowGeminiTests: XCTestCase {
     /// `quick`: how long the best model is waited for before the quick tidy is typed.
     /// `rehear` and `atOnce` are the two switches under Settings. Most tests here are about the
     /// second hearing, which is off as shipped; the last section is about what is shipped.
-    private func makeRig(_ gemini: HTTPTransport, quick: Double = 0.9, live: Bool = true, rehear: Bool = true, atOnce: Bool = false) -> KeyboardRig {
+    private func makeRig(_ gemini: HTTPTransport, quick: Double = 0.9, live: Bool = true, rehear: Bool = true, atOnce: Bool = false,
+                         tidyBy: TidyBy = .gemini) -> KeyboardRig {
         let rig = KeyboardRig { keyboard in
             keyboard.localMicAllowed = true
             keyboard.audioSourceOverride = FakeMicrophone()
@@ -87,6 +93,7 @@ final class SlowGeminiTests: XCTestCase {
             $0.liveText = live
             $0.typeLiveFirst = atOnce
             $0.rehear = rehear
+            $0.tidyBy = tidyBy
             $0.onDevice = .off
         }
         app.dictation.clearError()
@@ -98,11 +105,13 @@ final class SlowGeminiTests: XCTestCase {
         LocalDictation.quickSeconds = 0
         LocalDictation.slowSeconds = 8.0
         KeyboardViewController.swapWithinSeconds = 8.0
+        LocalTidy.testOverride = nil
         let app = AppModel.shared
         app.update {
             $0.liveText = true
             $0.typeLiveFirst = true
             $0.rehear = false
+            $0.tidyBy = .gemini
             $0.onDevice = AppSettings().onDevice
         }
         app.importKeyboardDictations()
@@ -328,5 +337,53 @@ final class SlowGeminiTests: XCTestCase {
         XCTAssertTrue(outcomes.last?.hasPrefix("Tidied text typed after") ?? false, outcomes.last ?? "")
         try? await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertEqual(tally.sound, 0)
+    }
+
+    // MARK: tidying on this iPhone (Apple's model is stood in for: the simulator has none)
+
+    func testSetToThisIPhoneOnlyTheWordsAreTidiedWithoutARequestToGemini() async throws {
+        guard ready else { return }
+        let tally = Tally()
+        LocalTidy.testOverride = { instructions, prompt in
+            XCTAssertTrue(instructions.contains("Reply with the tidied text only"))
+            XCTAssertTrue(prompt.contains("Lunch at one lah"), prompt)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            return UnevenGemini.quickText
+        }
+        let rig = makeRig(UnevenGemini(tally: tally), rehear: false, atOnce: true, tidyBy: .phone)
+        defer { close(rig) }
+
+        await speak(rig)
+        await waitUntil("the words on show are typed at once", timeout: 0.4) { rig.field.text.hasPrefix("Lunch at") }
+        await waitUntil("the tidied version takes their place", timeout: 4) { rig.field.text == self.quick }
+        XCTAssertTrue(outcomes.contains { $0.hasPrefix("The tidied text came") && $0.hasSuffix(WriteUp.onPhoneName) }, "\(outcomes)")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(tally.requests, 0, "nothing was sent to Gemini to be tidied")
+    }
+
+    func testWhenTheIPhonesModelAnswersTheMessageInsteadOfTidyingItGeminiDoes() async throws {
+        guard ready else { return }
+        let tally = Tally()
+        LocalTidy.testOverride = { _, _ in "Sure! I would be happy to join you for lunch at one o'clock, and I will bring everyone along." }
+        let rig = makeRig(UnevenGemini(tally: tally, wordsSeconds: 0.3), rehear: false, atOnce: true, tidyBy: .phoneThenGemini)
+        defer { close(rig) }
+
+        await speak(rig)
+        await waitUntil("Gemini's tidied version is typed", timeout: 5) { rig.field.text == self.quick }
+        XCTAssertFalse(rig.field.text.contains("Sure"), "an answer to the message is never typed")
+        XCTAssertGreaterThanOrEqual(tally.requests, 1)
+        XCTAssertEqual(tally.sound, 0)
+        XCTAssertTrue(outcomes.contains { $0.contains("The first choice did not do it: The model on this iPhone returned something other than the message tidied.") }, "\(outcomes)")
+    }
+
+    func testWithGeminiOutOfReachAndThisIPhoneSecondTheWordsAreStillTidied() async throws {
+        guard ready else { return }
+        LocalTidy.testOverride = { _, _ in UnevenGemini.quickText }
+        let rig = makeRig(PatchyGemini(), rehear: false, atOnce: true, tidyBy: .geminiThenPhone)
+        defer { close(rig) }
+
+        await speak(rig)
+        await waitUntil("the tidied version is typed", timeout: 5) { rig.field.text == self.quick }
+        XCTAssertFalse(rig.status.hasPrefix("Kept the live text."), rig.status)
     }
 }

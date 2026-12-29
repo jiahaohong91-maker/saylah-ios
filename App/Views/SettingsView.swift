@@ -195,6 +195,16 @@ struct SettingsView: View {
                                 .accessibilityIdentifier("settings-type-live-first")
                             Toggle("Hear the recording a second time", isOn: model.binding(\.rehear))
                                 .accessibilityIdentifier("settings-rehear")
+                            Picker("Tidy with", selection: model.binding(\.tidyBy)) {
+                                ForEach(TidyBy.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }
+                            .accessibilityIdentifier("settings-tidy-by")
+                            LabeledContent("Model on this iPhone", value: LocalTidy.problem == nil ? "Ready" : "Not available")
+                            if model.settings.tidyBy.usesPhone, let why = LocalTidy.problem {
+                                Text(why)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
                         }
                         Toggle("Hold the mic to talk", isOn: model.binding(\.holdToTalk))
                             .accessibilityIdentifier("settings-hold-to-talk")
@@ -205,7 +215,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.\n\nLive text sends the sound to Google while you are still speaking, so the words show on the keyboard as you talk. \"Type it at once\" puts those words into your message the instant you stop, waiting for nothing, and a second or two later swaps in the tidied version if you have not touched or sent it. Switch it off to have the text typed once, already tidied, after a short wait.\n\n\"Hear the recording a second time\" also sends the recording to Gemini's best model. It can catch names and mixed Mandarin that the live text missed, but it takes several seconds, uses your daily allowance of the best models, and changes the text again when it arrives. Hold the mic to talk: keep the mic key pressed while you speak and let go to finish; a quick tap still starts and stops.")
+                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.\n\nLive text sends the sound to Google while you are still speaking, so the words show on the keyboard as you talk. \"Type it at once\" puts those words into your message the instant you stop, waiting for nothing, and a second or two later swaps in the tidied version if you have not touched or sent it. Switch it off to have the text typed once, already tidied, after a short wait.\n\n\"Hear the recording a second time\" also sends the recording to Gemini's best model. It can catch names and mixed Mandarin that the live text missed, but it takes several seconds, uses your daily allowance of the best models, and changes the text again when it arrives.\n\n\"Tidy with\" chooses who tidies the words. Gemini is the larger model and needs a signal. \"This iPhone\" is the language model Apple builds into iPhones with Apple Intelligence (iOS 26 or later): nothing is sent anywhere and no signal is needed, but it is a much smaller model, it is an experiment here, and it is used for dictations of up to about 2,000 characters. With one \"then\" the other, the second steps in when the first cannot do it. Keyboard speed, below, shows who tidied each dictation and how long it took. Hold the mic to talk: keep the mic key pressed while you speak and let go to finish; a quick tap still starts and stops.")
                 }
 
                 Section {

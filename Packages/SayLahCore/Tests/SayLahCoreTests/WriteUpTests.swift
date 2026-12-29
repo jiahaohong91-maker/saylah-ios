@@ -345,4 +345,121 @@ final class WriteUpTests: XCTestCase {
             XCTAssertEqual(e.kind, .quota)
         }
     }
+
+    // MARK: who tidies the words
+
+    func testTheWordsAreTidiedByWhoeverTheSettingsNameFirst() async throws {
+        struct Refused: LocalizedError { var errorDescription: String? { "The model on this iPhone declined." } }
+        var s = AppSettings()
+
+        // 1. This iPhone first, and it manages: no request is made at all.
+        s.tidyBy = .phoneThenGemini
+        let unused = FakeTransport([answer("lunch at one", "From Gemini.")])
+        var r = try await WriteUp.run(client: GeminiClient(transport: unused), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, liveText: { "lunch at one lah" }, wordsFirst: true,
+                                      localTidy: { _ in "Lunch at one." })
+        XCTAssertEqual(r.finalText, "Lunch at one.")
+        XCTAssertEqual(r.transcript, "lunch at one lah")
+        XCTAssertTrue(r.model.hasSuffix(WriteUp.onPhoneName), r.model)
+        XCTAssertTrue(r.tidied)
+        XCTAssertTrue(sent(unused).isEmpty, "nothing went to Gemini")
+
+        // 2. This iPhone first, and it cannot: Gemini tidies, and the reason is kept.
+        let stepsIn = FakeTransport([answer("lunch at one", "From Gemini.")])
+        r = try await WriteUp.run(client: GeminiClient(transport: stepsIn), apiKey: "k", settings: s, limits: ModelLimits(),
+                                  system: "s", audioParts: audio, liveText: { "lunch at one lah" }, wordsFirst: true,
+                                  localTidy: { _ in throw Refused() })
+        XCTAssertEqual(r.finalText, "From Gemini.")
+        XCTAssertEqual(r.passedOver, "The model on this iPhone declined.")
+        XCTAssertEqual(sent(stepsIn).count, 1)
+        XCTAssertFalse(sent(stepsIn)[0].sound, "words were sent, not the recording")
+        XCTAssertFalse(r.tidyModel.isEmpty)
+
+        // 3. Gemini first, and it cannot be reached: this iPhone tidies.
+        s.tidyBy = .geminiThenPhone
+        let down = FakeTransport([.init(status: 0, body: nil, error: URLError(.notConnectedToInternet))])
+        r = try await WriteUp.run(client: GeminiClient(transport: down), apiKey: "k", settings: s, limits: ModelLimits(),
+                                  system: "s", audioParts: audio, liveText: { "lunch at one lah" }, wordsFirst: true,
+                                  localTidy: { _ in "Lunch at one." })
+        XCTAssertEqual(r.finalText, "Lunch at one.")
+        XCTAssertTrue(r.tidied)
+        XCTAssertTrue(r.passedOver.contains("Could not reach Gemini"), r.passedOver)
+
+        // 4. Gemini first, and it answers: this iPhone is not asked.
+        let fine = FakeTransport([answer("lunch at one", "From Gemini.")])
+        r = try await WriteUp.run(client: GeminiClient(transport: fine), apiKey: "k", settings: s, limits: ModelLimits(),
+                                  system: "s", audioParts: audio, liveText: { "lunch at one lah" }, wordsFirst: true,
+                                  localTidy: { _ in XCTFail("not needed"); return "x" })
+        XCTAssertEqual(r.finalText, "From Gemini.")
+        XCTAssertEqual(r.passedOver, "")
+
+        // 5. This iPhone only, and it cannot: the words are kept as heard, and nothing is sent.
+        s.tidyBy = .phone
+        let never = FakeTransport([answer("x", "X")])
+        r = try await WriteUp.run(client: GeminiClient(transport: never), apiKey: "k", settings: s, limits: ModelLimits(),
+                                  system: "s", audioParts: audio, liveText: { "lunch at one lah" }, wordsFirst: true,
+                                  localTidy: { _ in throw Refused() })
+        XCTAssertEqual(r.finalText, "lunch at one lah")
+        XCTAssertFalse(r.tidied)
+        XCTAssertEqual(r.problem, "The model on this iPhone declined.")
+        XCTAssertTrue(sent(never).isEmpty)
+
+        // 6. Gemini only, the setting everyone starts with: this iPhone is not asked.
+        XCTAssertEqual(AppSettings().tidyBy, .gemini)
+        s.tidyBy = .gemini
+        let only = FakeTransport([answer("lunch at one", "From Gemini.")])
+        r = try await WriteUp.run(client: GeminiClient(transport: only), apiKey: "k", settings: s, limits: ModelLimits(),
+                                  system: "s", audioParts: audio, liveText: { "lunch at one lah" }, wordsFirst: true,
+                                  localTidy: { _ in XCTFail("not chosen"); return "x" })
+        XCTAssertEqual(r.finalText, "From Gemini.")
+    }
+
+    func testTheLastModelToAnswerCanBeAskedFirst() async throws {
+        let t = FakeTransport([answer("a", "A.")])
+        let r = try await WriteUp.run(client: GeminiClient(transport: t), apiKey: "k", settings: AppSettings(), limits: ModelLimits(),
+                                      system: "s", audioParts: audio, liveText: { "a" }, wordsFirst: true,
+                                      tidyModels: ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"])
+        XCTAssertEqual(sent(t).first?.model, "gemini-3.1-flash-lite")
+        XCTAssertEqual(r.tidyModel, "gemini-3.1-flash-lite")
+    }
+
+    func testWhatTheModelOnThePhoneIsToldAndWhatIsAcceptedFromIt() {
+        var o = Prompt.Options()
+        o.level = .clean
+        o.plainEnglish = true
+        o.corrections = [Correction(meant: "Devi")]
+        let plain = Prompt.localInstruction(o)
+        XCTAssertTrue(plain.contains("Reply with the tidied text only"))
+        XCTAssertTrue(plain.contains("never a request to you"))
+        XCTAssertTrue(plain.contains("leave out Singlish particles"))
+        XCTAssertTrue(plain.contains("Devi"))
+        XCTAssertFalse(plain.contains("tighten"))
+        o.plainEnglish = false
+        o.level = .condense
+        o.style = .work
+        let kept = Prompt.localInstruction(o)
+        XCTAssertTrue(kept.contains("Keep Singlish words"))
+        XCTAssertTrue(kept.contains("tighten"))
+        XCTAssertTrue(kept.contains("message for work"))
+        XCTAssertLessThan(kept.count, 2500, "short enough to leave the model room for the message and its answer")
+
+        // The words are fenced off, and the fence and stray quotation marks are taken off the answer.
+        XCTAssertTrue(Prompt.localPrompt("hello there").contains("-----\nhello there\n-----"))
+        XCTAssertEqual(Prompt.localAnswer("-----\nLunch at one.\n-----"), "Lunch at one.")
+        XCTAssertEqual(Prompt.localAnswer("\"Lunch at one.\""), "Lunch at one.")
+        XCTAssertEqual(Prompt.localAnswer("She said \"no\" and left."), "She said \"no\" and left.")
+
+        // Tidied text is taken; an answer to the message, a refusal or an essay is not.
+        let said = "um so tomorrow can we meet at three or not lah i need to pass you the the documents"
+        XCTAssertTrue(Prompt.localTidyLooksRight(words: said, tidied: "Tomorrow, can we meet at three? I need to pass you the documents.", level: .clean))
+        XCTAssertFalse(Prompt.localTidyLooksRight(words: said, tidied: "Sure! I am free at three tomorrow. Where would you like to meet, and which documents should I expect?", level: .clean))
+        XCTAssertFalse(Prompt.localTidyLooksRight(words: said, tidied: "I can't help with that.", level: .clean))
+        XCTAssertFalse(Prompt.localTidyLooksRight(words: said, tidied: "", level: .clean))
+        XCTAssertFalse(Prompt.localTidyLooksRight(words: said, tidied: "Meet.", level: .clean), "far too much was lost")
+        XCTAssertTrue(Prompt.localTidyLooksRight(words: "eh tomorrow can or not lah i very sian today", tidied: "Can we do tomorrow? I'm very tired today.", level: .clean),
+                      "Singlish put into plain English is still the same message")
+        XCTAssertTrue(Prompt.localTidyLooksRight(words: "他说他还没吃 lor then we go makan", tidied: "他说他还没吃, then we go makan.", level: .clean))
+        // Set to shorten, more may go.
+        XCTAssertTrue(Prompt.localTidyLooksRight(words: "so basically i think the the plan is we go first then they come later and and we see how", tidied: "The plan: we go first, they come later, and we see how.", level: .condense))
+    }
 }
