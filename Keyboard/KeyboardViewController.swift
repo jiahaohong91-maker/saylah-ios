@@ -1887,12 +1887,12 @@ final class KeyboardViewController: UIInputViewController {
         refreshStatus()
     }
 
-    /// Opens the SayLah app. Keyboards have no official way to open another
-    /// app, so this walks up to the host application object, the approach
-    /// other dictation keyboards use.
     /// Stands in for opening the app, in tests that must not really start it.
     var openAppOverride: ((String) -> Bool)?
 
+    /// Opens the SayLah app. Keyboards have no official way to open another
+    /// app, so this walks up to the host application object, the approach
+    /// other dictation keyboards use.
     @discardableResult
     private func openApp(path: String) -> Bool {
         if let override = openAppOverride { return override(path) }
