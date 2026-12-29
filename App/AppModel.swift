@@ -63,7 +63,8 @@ final class AppModel: ObservableObject {
         #else
         let transport: HTTPTransport = URLSessionTransport()
         #endif
-        gemini = GeminiClient(transport: transport, base: st.settings.apiBase)
+        if !TestSupport.fake { ShapeMemory.shared.attach(UserDefaults.standard, key: "requestShapes") }
+        gemini = GeminiClient(transport: transport, base: st.settings.apiBase, memory: TestSupport.fake ? nil : .shared)
         settings = st.settings
         history = st.history
         corrections = st.corrections

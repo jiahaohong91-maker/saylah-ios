@@ -79,7 +79,7 @@ public enum WriteUp {
                            onDevice: (@Sendable () async throws -> String)? = nil,
                            liveText: (@Sendable () async -> String)? = nil,
                            soundStaysHere: Bool = false,
-                           wordsFirst: Bool = false, wordsWithin: TimeInterval = 45,
+                           wordsFirst: Bool = false, wordsWithin: TimeInterval = 45, hedgeWordsAfter: TimeInterval = 0,
                            timeout: TimeInterval = 90, budget: TimeInterval? = nil, now: Date = Date()) async throws -> Outcome {
         var limited: [String] = []
         func note(_ models: [String]) {
@@ -90,10 +90,10 @@ public enum WriteUp {
         func tidy(_ heard: String, by listener: Listener, named name: String) async -> Outcome {
             do {
                 // Words alone are quick to tidy: a model that has not answered by then will not.
-                let r = try await client.generate(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
-                                                  system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
-                                                  timeout: min(timeout, wordsWithin),
-                                                  within: wordsWithin < 45 ? wordsWithin : budget.map { min($0, 45) })
+                let r = try await client.hedged(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
+                                                system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
+                                                hedgeAfter: hedgeWordsAfter, timeout: min(timeout, wordsWithin),
+                                                within: wordsWithin < 45 ? wordsWithin : budget.map { min($0, 45) })
                 note(r.dailyLimited)
                 // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
                 let final = words(r.finalText).isEmpty ? heard : r.finalText

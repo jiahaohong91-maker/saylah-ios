@@ -73,6 +73,43 @@ public struct GeminiResult: Equatable, Sendable {
 
 /// Gemini client using models.generateContent with inline audio.
 ///
+/// Which request shape each model accepted, kept beyond the life of one client. The
+/// keyboard makes a new client for every dictation; without this, each one would send
+/// its request in the shapes the model rejects before the one it accepts, and for a
+/// recording that means uploading the sound more than once.
+public final class ShapeMemory: @unchecked Sendable {
+    public static let shared = ShapeMemory()
+    private let lock = NSLock()
+    private var known: [String: String] = [:]
+    private var defaults: UserDefaults?
+    private var key = ""
+
+    public init() {}
+
+    /// Keeps what is learned in `defaults`, so it also outlives the process.
+    public func attach(_ defaults: UserDefaults, key: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard self.defaults == nil else { return }
+        self.defaults = defaults
+        self.key = key
+        if let saved = defaults.dictionary(forKey: key) as? [String: String] {
+            for (model, shape) in saved where known[model] == nil { known[model] = shape }
+        }
+    }
+
+    public func shape(for model: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return known[model]
+    }
+
+    public func note(_ shape: String, for model: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard known[model] != shape else { return }
+        known[model] = shape
+        defaults?.set(known, forKey: key)
+    }
+}
+
 /// Google has renamed the JSON-output and thinking settings between model
 /// generations, so each request walks a short ladder of equivalent request
 /// shapes and remembers which one a model accepted.
@@ -81,11 +118,14 @@ public actor GeminiClient {
 
     private let transport: HTTPTransport
     private var base: String
-    private var shapeCache: [String: String] = [:]
+    private let memory: ShapeMemory
 
-    public init(transport: HTTPTransport = URLSessionTransport(), base: String = "") {
+    /// `memory`: where accepted request shapes are remembered. Left out, they are
+    /// remembered for the life of this client only.
+    public init(transport: HTTPTransport = URLSessionTransport(), base: String = "", memory: ShapeMemory? = nil) {
         self.transport = transport
         self.base = base.isEmpty ? GeminiClient.defaultBase : base
+        self.memory = memory ?? ShapeMemory()
     }
 
     public func setBase(_ value: String) {
@@ -112,11 +152,13 @@ public actor GeminiClient {
             for p in parts { for (k, v) in p { out[k] = v } }
             return out
         }
+        // The shape the models of today accept comes first (measured against Gemini's
+        // Flash-Lite models, December 2026); the others are there for models that differ.
         var list: [Variant] = []
-        if let t = think { list.append(Variant(id: "modern+think", config: merge(modern, t))) }
-        list.append(Variant(id: "modern", config: merge(modern)))
         if let t = think { list.append(Variant(id: "legacy+think", config: merge(legacy, t))) }
         list.append(Variant(id: "legacy", config: merge(legacy)))
+        if let t = think { list.append(Variant(id: "modern+think", config: merge(modern, t))) }
+        list.append(Variant(id: "modern", config: merge(modern)))
         list.append(Variant(id: "json", config: merge(["responseMimeType": "application/json"])))
         list.append(Variant(id: "plain", config: baseCfg))
         return list
@@ -301,11 +343,14 @@ public actor GeminiClient {
     public func generateOnce(apiKey: String, model: String, system: String, parts: [Prompt.Part], thinking: String = "low",
                              finalOnly: Bool = false, timeout: TimeInterval = 90) async throws -> GeminiResult {
         if apiKey.isEmpty { throw GeminiError(.key, "Add your Gemini API key in Settings first.") }
-        let all = GeminiClient.variants(thinking: thinking, finalOnly: finalOnly)
-        var start = 0
-        if let known = shapeCache[model], let i = all.firstIndex(where: { $0.id == known }) { start = i }
+        var all = GeminiClient.variants(thinking: thinking, finalOnly: finalOnly)
+        // The shape this model accepted last time goes first; the rest follow in their usual
+        // order, so a model that has changed its mind is still served.
+        if let known = memory.shape(for: model), let i = all.firstIndex(where: { $0.id == known }), i > 0 {
+            all.insert(all.remove(at: i), at: 0)
+        }
         var lastShape: GeminiError?
-        for v in all[start...] {
+        for v in all {
             let payload: [String: Any] = [
                 "system_instruction": ["parts": [["text": system]]],
                 "contents": [["role": "user", "parts": parts.map { $0.json }]],
@@ -313,7 +358,7 @@ public actor GeminiClient {
             ]
             do {
                 let body = try await post(model: model, apiKey: apiKey, payload: payload, timeout: timeout)
-                shapeCache[model] = v.id
+                memory.note(v.id, for: model)
                 let ex = try GeminiClient.extractText(body)
                 let parsed = GeminiClient.parseResult(ex.text)
                 return GeminiResult(transcript: parsed.transcript, finalText: parsed.finalText, structured: parsed.structured, model: model,
@@ -364,6 +409,64 @@ public actor GeminiClient {
             }
         }
         throw last ?? GeminiError(.bad, "Gemini could not process the request.")
+    }
+
+    private struct Raced: @unchecked Sendable {
+        var who: Int
+        var answer: GeminiResult?
+        var failure: Error?
+    }
+
+    /// For requests that should be quick. Gemini's free tier now and then sits on a request
+    /// for many seconds while the next model would have answered at once. The models are
+    /// asked in order as in `generate`; if no answer has come after `hedgeAfter`, the same
+    /// request also goes to them starting from the second, and the first good answer wins.
+    public func hedged(apiKey: String, models: [String], system: String, parts: [Prompt.Part], thinking: String = "low",
+                       hedgeAfter: TimeInterval, timeout: TimeInterval = 90, within total: TimeInterval? = nil) async throws -> GeminiResult {
+        var unique: [String] = []
+        for m in models where !m.isEmpty && !unique.contains(m) { unique.append(m) }
+        guard unique.count > 1, hedgeAfter > 0 else {
+            return try await generate(apiKey: apiKey, models: models, system: system, parts: parts, thinking: thinking, timeout: timeout, within: total)
+        }
+        let first = unique
+        let second = [unique[1], unique[0]] + unique.dropFirst(2)
+        return try await withThrowingTaskGroup(of: Raced.self) { group in
+            group.addTask {
+                do {
+                    let r = try await self.generate(apiKey: apiKey, models: first, system: system, parts: parts, thinking: thinking,
+                                                    timeout: timeout, within: total)
+                    return Raced(who: 0, answer: r, failure: nil)
+                } catch {
+                    return Raced(who: 0, answer: nil, failure: error)
+                }
+            }
+            group.addTask {
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(hedgeAfter * 1_000_000_000))
+                    let r = try await self.generate(apiKey: apiKey, models: second, system: system, parts: parts, thinking: thinking,
+                                                    timeout: timeout, within: total.map { max(2, $0 - hedgeAfter) })
+                    return Raced(who: 1, answer: r, failure: nil)
+                } catch {
+                    return Raced(who: 1, answer: nil, failure: error)
+                }
+            }
+            var firstFailure: Error?
+            for try await raced in group {
+                if let r = raced.answer {
+                    group.cancelAll()
+                    return r
+                }
+                let error: Error = raced.failure ?? GeminiError(.bad, "Gemini could not process the request.")
+                // The first has by then been through every model itself: there is nothing
+                // the second could add. If it is the second that failed, the first carries on.
+                if raced.who == 0 {
+                    group.cancelAll()
+                    throw error
+                }
+                firstFailure = firstFailure ?? error
+            }
+            throw firstFailure ?? GeminiError(.bad, "Gemini could not process the request.")
+        }
     }
 
     public func listModels(apiKey: String) async throws -> [String] {

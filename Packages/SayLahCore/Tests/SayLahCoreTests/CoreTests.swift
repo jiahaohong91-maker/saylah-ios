@@ -213,9 +213,8 @@ final class GeminiTests: XCTestCase {
     }
 
     func testWalksDownRequestShapesAndRemembers() async throws {
-        let unknown: [String: Any] = ["error": ["message": "Invalid JSON payload received. Unknown name \"responseFormat\" at 'generation_config': Cannot find field."]]
+        let unknown: [String: Any] = ["error": ["message": "Invalid JSON payload received. Unknown name \"thinkingConfig\" at 'generation_config': Cannot find field."]]
         let t = FakeTransport([
-            .init(status: 400, body: unknown),
             .init(status: 400, body: unknown),
             .init(status: 200, body: okBody("{\"transcript\":\"hi lah\",\"final\":\"Hi lah.\"}")),
             .init(status: 200, body: okBody("{\"transcript\":\"x\",\"final\":\"y\"}"))
@@ -223,16 +222,54 @@ final class GeminiTests: XCTestCase {
         let c = GeminiClient(transport: t)
         let r = try await c.generate(apiKey: "k", models: ["m1"], system: "s", parts: [.text("p")], thinking: "low")
         XCTAssertEqual(r.finalText, "Hi lah.")
-        XCTAssertEqual(r.variant, "legacy+think")
-        XCTAssertEqual(t.requests.count, 3)
+        XCTAssertEqual(r.variant, "legacy")
+        XCTAssertEqual(t.requests.count, 2)
         XCTAssertEqual(t.requests[0].value(forHTTPHeaderField: "x-goog-api-key"), "k")
         XCTAssertTrue(t.requests[0].url?.absoluteString.hasSuffix("/v1beta/models/m1:generateContent") ?? false)
         let b = t.bodies()
-        XCTAssertNotNil((b[0]["generationConfig"] as? [String: Any])?["responseFormat"])
-        let legacy = (b[2]["generationConfig"] as? [String: Any])?["responseSchema"] as? [String: Any]
-        XCTAssertEqual(legacy?["type"] as? String, "OBJECT")
+        // The shape today's models accept is tried first: no request is wasted on the others.
+        let first = b[0]["generationConfig"] as? [String: Any]
+        XCTAssertEqual((first?["responseSchema"] as? [String: Any])?["type"] as? String, "OBJECT")
+        XCTAssertNotNil(first?["thinkingConfig"])
+        XCTAssertNil((b[1]["generationConfig"] as? [String: Any])?["thinkingConfig"])
         _ = try await c.generate(apiKey: "k", models: ["m1"], system: "s", parts: [], thinking: "low")
-        XCTAssertEqual(t.requests.count, 4, "second request goes straight to the shape that worked")
+        XCTAssertEqual(t.requests.count, 3, "second request goes straight to the shape that worked")
+        XCTAssertNil((t.bodies()[2]["generationConfig"] as? [String: Any])?["thinkingConfig"])
+    }
+
+    func testTheAcceptedShapeIsRememberedFromOneClientToTheNext() async throws {
+        // The keyboard makes a new client for each dictation. Without a memory they share,
+        // every dictation would send its request in the rejected shape first.
+        let unknown: [String: Any] = ["error": ["message": "Invalid JSON payload received. Unknown name \"thinkingConfig\" at 'generation_config': Cannot find field."]]
+        let ok = FakeTransport.Step(status: 200, body: okBody("{\"transcript\":\"a\",\"final\":\"A.\"}"))
+        let memory = ShapeMemory()
+        let first = FakeTransport([.init(status: 400, body: unknown), ok])
+        _ = try await GeminiClient(transport: first, memory: memory).generate(apiKey: "k", models: ["m1"], system: "s", parts: [])
+        XCTAssertEqual(first.requests.count, 2)
+        XCTAssertEqual(memory.shape(for: "m1"), "legacy")
+
+        let second = FakeTransport([ok])
+        let r = try await GeminiClient(transport: second, memory: memory).generate(apiKey: "k", models: ["m1"], system: "s", parts: [])
+        XCTAssertEqual(second.requests.count, 1, "a new client, and still nothing wasted")
+        XCTAssertEqual(r.variant, "legacy")
+
+        // A model that no longer takes the remembered shape is still served: the others are tried.
+        let changed = FakeTransport([.init(status: 400, body: unknown), ok])
+        memory.note("legacy+think", for: "m2")
+        let again = try await GeminiClient(transport: changed, memory: memory).generate(apiKey: "k", models: ["m2"], system: "s", parts: [])
+        XCTAssertEqual(again.variant, "legacy")
+        XCTAssertEqual(memory.shape(for: "m2"), "legacy")
+
+        // And it outlives the process when given somewhere to keep it.
+        let suite = "saylah-shapes-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let kept = ShapeMemory()
+        kept.attach(defaults, key: "shapes")
+        kept.note("legacy+think", for: "m3")
+        let reopened = ShapeMemory()
+        reopened.attach(defaults, key: "shapes")
+        XCTAssertEqual(reopened.shape(for: "m3"), "legacy+think")
     }
 
     func testFallsBackToBackupModelOnQuota() async throws {

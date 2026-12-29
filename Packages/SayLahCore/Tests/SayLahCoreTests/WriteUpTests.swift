@@ -278,4 +278,71 @@ final class WriteUpTests: XCTestCase {
                                                              parts: Prompt.userParts(heardText: "hello"), timeout: 0.2)
         XCTAssertEqual(all.allowed.count, 3)
     }
+
+    /// Answers each model after its own delay, or not at all.
+    final class PacedTransport: HTTPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _asked: [String] = []
+        var asked: [String] { lock.lock(); defer { lock.unlock() }; return _asked }
+        let seconds: [String: Double]
+        let failing: Set<String>
+        init(seconds: [String: Double], failing: Set<String> = []) {
+            self.seconds = seconds
+            self.failing = failing
+        }
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
+            let path = request.url?.lastPathComponent ?? ""
+            let model = path.components(separatedBy: ":").first ?? path
+            lock.lock(); _asked.append(model); lock.unlock()
+            try await Task.sleep(nanoseconds: UInt64((seconds[model] ?? 0) * 1_000_000_000))
+            if failing.contains(model) {
+                let quota: [String: Any] = ["error": ["status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"]]
+                return (try JSONSerialization.data(withJSONObject: quota), 429)
+            }
+            let text = "{\"transcript\":\"hello\",\"final\":\"Hello from \(model).\"}"
+            let body: [String: Any] = ["candidates": [["content": ["parts": [["text": text]]], "finishReason": "STOP"]]]
+            return (try JSONSerialization.data(withJSONObject: body), 200)
+        }
+    }
+
+    func testASlowFirstModelDoesNotHoldUpAQuickRequest() async throws {
+        // The first model sits on the request; the second would answer at once.
+        let slow = PacedTransport(seconds: ["a": 3, "b": 0.1])
+        let began = Date()
+        let r = try await GeminiClient(transport: slow).hedged(apiKey: "k", models: ["a", "b"], system: "s",
+                                                               parts: Prompt.userParts(heardText: "hello"), hedgeAfter: 0.4, timeout: 10)
+        XCTAssertEqual(r.model, "b")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2, "the second model's answer is used as soon as it comes")
+        XCTAssertEqual(slow.asked, ["a", "b"])
+    }
+
+    func testAQuickFirstModelIsTheOnlyOneAsked() async throws {
+        let quick = PacedTransport(seconds: ["a": 0.1, "b": 0.1])
+        let r = try await GeminiClient(transport: quick).hedged(apiKey: "k", models: ["a", "b"], system: "s",
+                                                                parts: Prompt.userParts(heardText: "hello"), hedgeAfter: 0.6, timeout: 10)
+        XCTAssertEqual(r.model, "a")
+        try await Task.sleep(nanoseconds: 900_000_000)
+        XCTAssertEqual(quick.asked, ["a"], "no second request when the first answers in time")
+    }
+
+    func testAFirstModelThatFailsAtOnceHandsOverWithoutWaiting() async throws {
+        let failing = PacedTransport(seconds: ["a": 0.05, "b": 0.1], failing: ["a"])
+        let began = Date()
+        let r = try await GeminiClient(transport: failing).hedged(apiKey: "k", models: ["a", "b"], system: "s",
+                                                                  parts: Prompt.userParts(heardText: "hello"), hedgeAfter: 5, timeout: 10)
+        XCTAssertEqual(r.model, "b")
+        XCTAssertEqual(r.fallbackFrom, ["a"])
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2, "it did not sit out the five seconds first")
+    }
+
+    func testWhenEveryModelFailsTheReasonIsGiven() async throws {
+        let failing = PacedTransport(seconds: ["a": 0.05, "b": 0.05], failing: ["a", "b"])
+        do {
+            _ = try await GeminiClient(transport: failing).hedged(apiKey: "k", models: ["a", "b"], system: "s",
+                                                                  parts: Prompt.userParts(heardText: "hello"), hedgeAfter: 0.5, timeout: 10)
+            XCTFail("both models refused")
+        } catch let e as GeminiError {
+            XCTAssertEqual(e.kind, .quota)
+        }
+    }
 }

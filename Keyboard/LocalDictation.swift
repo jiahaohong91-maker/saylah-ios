@@ -102,6 +102,9 @@ final class LocalDictation {
     static var quickSeconds = 0.0
     /// With nothing at all from Gemini this long after the stop, the live text is typed as heard.
     static var slowSeconds = 8.0
+    /// Words are tidied in about a second. If the first model has not answered by then,
+    /// the next is asked as well and the quicker answer is used.
+    static let hedgeSeconds = 1.2
     /// When the best model is slow, type a quick tidy of the live text rather than wait (see `transcribe`).
     var quickFirst = true
     /// What was typed early is already tidied (the quick version), not raw live text.
@@ -471,7 +474,8 @@ final class LocalDictation {
         let wav = Wav.encode(pcm16: audio)
         let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(),
                                      references: samples.map { Prompt.Reference(text: $0.text, base64: $0.base64) })
-        let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase)
+        ShapeMemory.shared.attach(UserDefaults.standard, key: "requestShapes")
+        let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase, memory: .shared)
 
         /// Kept even if the keyboard has gone away, so the words are never lost:
         /// the app adds it to History, and it is copied if that setting is on.
@@ -539,9 +543,9 @@ final class LocalDictation {
                 // A best model that answers within a second needs no second request at all.
                 await wait(until: quickAfter * 0.3)
                 guard !wordsOnly, self.job == current, self.finishedJob != current, self.phase == .writing else { return }
-                guard let quick = try? await gemini.generate(apiKey: pack.key, models: ModelPlan.tidyOrder(s, limits: limits), system: system,
-                                                             parts: Prompt.userParts(heardText: heard), thinking: s.thinking,
-                                                             timeout: 8, within: 8) else { return }
+                guard let quick = try? await gemini.hedged(apiKey: pack.key, models: ModelPlan.tidyOrder(s, limits: limits), system: system,
+                                                           parts: Prompt.userParts(heardText: heard), thinking: s.thinking,
+                                                           hedgeAfter: LocalDictation.hedgeSeconds, timeout: 8, within: 8) else { return }
                 let tidy = TextRules.applyAlways(quick.finalText, corrections: corrections).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !tidy.isEmpty else { return }
                 await wait(until: quickAfter)
@@ -561,6 +565,7 @@ final class LocalDictation {
                                           onDevice: whisper, liveText: { await heardTask.value },
                                           soundStaysHere: s.onDevice == .always && OnDevice.isDownloaded,
                                           wordsFirst: wordsFirst, wordsWithin: wordsFirst ? min(30, max(10, answer / 2)) : 45,
+                                          hedgeWordsAfter: LocalDictation.hedgeSeconds,
                                           timeout: answer, budget: answer * 2)
             Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
