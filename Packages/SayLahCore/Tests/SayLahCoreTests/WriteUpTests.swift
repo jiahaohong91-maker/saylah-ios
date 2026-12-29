@@ -256,13 +256,13 @@ final class WriteUpTests: XCTestCase {
     }
 
     func testTheWholeWaitIsCappedNotOnlyEachModel() async throws {
-        // Four models at 3 s each would be 12 s. Capped at 5 s in all, the second is given
-        // only the 2 s that are left and the third and fourth are never started.
+        // Four models at 3 s each would be 12 s. Capped at 5.5 s in all, the second is given
+        // only the 2.5 s that are left and the third and fourth are never started.
         let silent = SilentTransport()
         let began = Date()
         do {
             _ = try await GeminiClient(transport: silent).generate(apiKey: "k", models: ["a", "b", "c", "d"], system: "s",
-                                                                   parts: Prompt.userParts(heardText: "hello"), timeout: 3, within: 5)
+                                                                   parts: Prompt.userParts(heardText: "hello"), timeout: 3, within: 5.5)
             XCTFail("nothing answered, so this must fail")
         } catch let e as GeminiError {
             XCTAssertEqual(e.kind, .timeout)
@@ -270,7 +270,7 @@ final class WriteUpTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), 7)
         XCTAssertEqual(silent.allowed.count, 2, "\(silent.allowed)")
         XCTAssertEqual(silent.allowed.first, 3)
-        XCTAssertLessThanOrEqual(silent.allowed.last ?? 9, 2.1)
+        XCTAssertLessThanOrEqual(silent.allowed.last ?? 9, 2.6)
 
         // Without a cap every model is tried, as before.
         let all = SilentTransport()
