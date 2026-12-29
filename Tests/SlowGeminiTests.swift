@@ -1,0 +1,182 @@
+import UIKit
+import XCTest
+import SayLahCore
+@testable import SayLah
+
+/// A stand-in Gemini that takes its time over the recording but not over words,
+/// as the real one can: hearing sound is the slow part.
+struct UnevenGemini: HTTPTransport {
+    static let quickText = "Lunch at one."
+    /// Seconds before the request that carries the recording is answered.
+    var soundSeconds = 0.3
+    /// The recording is never written up: every model times out.
+    var soundFails = false
+    /// Seconds before a request that carries only words is answered.
+    var wordsSeconds = 0.2
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+        if body.contains("inline_data") {
+            try? await Task.sleep(nanoseconds: UInt64(soundSeconds * 1_000_000_000))
+            if soundFails { throw URLError(.timedOut) }
+            return try await FakeGeminiTransport().send(request)
+        }
+        try? await Task.sleep(nanoseconds: UInt64(wordsSeconds * 1_000_000_000))
+        let reply: [String: Any] = ["transcript": "lunch at one lah", "final": UnevenGemini.quickText]
+        let text = String(data: try JSONSerialization.data(withJSONObject: reply, options: []), encoding: .utf8) ?? "{}"
+        let answer: [String: Any] = ["candidates": [["content": ["parts": [["text": text]]], "finishReason": "STOP"]]]
+        return (try JSONSerialization.data(withJSONObject: answer, options: []), 200)
+    }
+}
+
+/// The keyboard does not sit on "Writing…" while a slow model thinks.
+@MainActor
+final class SlowGeminiTests: XCTestCase {
+    private func waitUntil(_ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(condition(), "timed out waiting for: \(what)", file: file, line: line)
+    }
+
+    private func makeRig(_ gemini: UnevenGemini) -> KeyboardRig {
+        LocalDictation.quickSeconds = 0.9
+        LocalDictation.slowSeconds = 2.0
+        let rig = KeyboardRig { keyboard in
+            keyboard.localMicAllowed = true
+            keyboard.audioSourceOverride = FakeMicrophone()
+            keyboard.geminiOverride = GeminiClient(transport: gemini, base: "")
+            keyboard.liveSocketOverride = { FakeLiveSocket() as LiveSocket }
+        }
+        SayLah.Bridge.overrideDirectory = rig.folder
+        let app = AppModel.shared
+        app.finishSetupForTests()
+        app.update {
+            $0.keyboardMic = true
+            $0.liveText = true
+            $0.typeLiveFirst = false
+            $0.onDevice = .off
+        }
+        app.dictation.clearError()
+        rig.keyboard.loadConfig()
+        return rig
+    }
+
+    private func close(_ rig: KeyboardRig) {
+        LocalDictation.quickSeconds = 3.5
+        LocalDictation.slowSeconds = 8.0
+        let app = AppModel.shared
+        app.update {
+            $0.liveText = true
+            $0.typeLiveFirst = true
+            $0.onDevice = AppSettings().onDevice
+        }
+        app.importKeyboardDictations()
+        while let entry = app.history.first, entry.source == "keyboard" { app.deleteHistory(entry.id) }
+        SayLah.Bridge.overrideDirectory = nil
+        rig.close()
+    }
+
+    private var ready: Bool {
+        XCTAssertTrue(TestSupport.fake, "these tests need the stand-in Gemini reply (SAYLAH_FAKE=1 in the test settings)")
+        return TestSupport.fake
+    }
+
+    private let better = FakeGeminiTransport.finalText + " "
+    private let quick = UnevenGemini.quickText + " "
+    private let heard = "Lunch at one lah. "
+    private var outcomes: [String] { Bridge.readOutcomes().map { $0.what } }
+
+    private func speak(_ rig: KeyboardRig) async {
+        rig.tapMic()
+        await waitUntil("words appear while listening") { (rig.keyboard.liveLabel.text ?? "").hasPrefix("Lunch at") }
+        rig.tapMic()
+    }
+
+    func testAQuickAnswerIsTypedAndThatIsAll() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 0.3))
+        defer { close(rig) }
+
+        await speak(rig)
+        await waitUntil("the words are typed") { !rig.field.text.isEmpty }
+        XCTAssertEqual(rig.field.text, better, "the best model answered in time, so its text is the first and only thing typed")
+        XCTAssertTrue(outcomes.last?.hasPrefix("Tidied text typed after") ?? false, outcomes.last ?? "nothing noted")
+        // The quick tidy, ready a moment later, is not typed on top.
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertEqual(rig.field.text, better)
+        XCTAssertFalse(outcomes.contains { $0.contains("quick tidy") }, "\(outcomes)")
+    }
+
+    func testWhenTheBestModelIsSlowAQuickTidyIsTypedThenTheBetterTextTakesItsPlace() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 3.0))
+        defer { close(rig) }
+
+        await speak(rig)
+        XCTAssertEqual(rig.status, "Writing…")
+        await waitUntil("something is typed", timeout: 2.5) { !rig.field.text.isEmpty }
+        XCTAssertEqual(rig.field.text, quick, "tidied words, not the live text as heard")
+        XCTAssertEqual(rig.status, "Typed. Checking the recording…")
+        XCTAssertTrue(rig.keyboard.cancelButton.isHidden, "there is no wait left to cancel")
+        await waitUntil("the better text takes its place") { rig.field.text == self.better }
+        XCTAssertEqual(outcomes.last, "The quick tidy was swapped for the better text.")
+        XCTAssertEqual(Bridge.readLast()?.text, better)
+    }
+
+    func testAQuickTidyThatWasSentOrEditedIsLeftAloneWithoutAWord() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 3.0))
+        defer { close(rig) }
+
+        // Sent: the message box is empty again when the better text arrives.
+        await speak(rig)
+        await waitUntil("the quick tidy is typed", timeout: 2.5) { rig.field.text == self.quick }
+        rig.field.text = ""
+        await waitUntil("the better text arrives") { self.outcomes.last?.hasPrefix("The quick tidy stays") ?? false }
+        XCTAssertEqual(rig.field.text, "", "nothing is typed into the next message")
+        XCTAssertFalse(rig.status.contains("not put in"), rig.status)
+        XCTAssertFalse(rig.status.contains("Kept your edit"), rig.status)
+        XCTAssertEqual(Bridge.readLast()?.text, better, "the better text is still there under Last")
+
+        // Edited: a key was pressed after it went in.
+        await speak(rig)
+        await waitUntil("the quick tidy is typed", timeout: 2.5) { rig.field.text == self.quick }
+        rig.tap(.char("x"))
+        let edited = rig.field.text
+        let noted = outcomes.count
+        await waitUntil("the better text arrives") { self.outcomes.count > noted && (self.outcomes.last?.hasPrefix("The quick tidy stays") ?? false) }
+        XCTAssertEqual(rig.field.text, edited, "the edit is kept")
+    }
+
+    func testWhenTheRecordingCannotBeWrittenUpTheQuickTidyStays() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 0.5, soundFails: true))
+        defer { close(rig) }
+
+        await speak(rig)
+        await waitUntil("the quick tidy is typed", timeout: 2.5) { rig.field.text == self.quick }
+        await waitUntil("the write-up gives up") { self.outcomes.last?.hasPrefix("Kept the quick tidy") ?? false }
+        XCTAssertEqual(rig.field.text, quick)
+        XCTAssertFalse(rig.status.contains("Kept the live text"), "it is proper text: no warning is called for. \(rig.status)")
+        XCTAssertEqual(Bridge.readLast()?.text.trimmingCharacters(in: .whitespaces), UnevenGemini.quickText)
+    }
+
+    func testWhenGeminiDoesNotAnswerAtAllTheLiveTextIsTypedRatherThanWait() async throws {
+        guard ready else { return }
+        let rig = makeRig(UnevenGemini(soundSeconds: 4.5, wordsSeconds: 6))
+        defer { close(rig) }
+
+        await speak(rig)
+        XCTAssertEqual(rig.status, "Writing…")
+        try? await Task.sleep(nanoseconds: 1_300_000_000)
+        XCTAssertEqual(rig.field.text, "", "still within the wait")
+        await waitUntil("the live text is typed", timeout: 2.5) { !rig.field.text.isEmpty }
+        XCTAssertEqual(rig.field.text, heard)
+        XCTAssertEqual(rig.status, "Typed. Tidying…")
+        XCTAssertTrue(outcomes.last?.hasPrefix("Gemini had not answered after") ?? false, outcomes.last ?? "")
+        await waitUntil("the tidied text takes its place") { rig.field.text == self.better }
+    }
+}

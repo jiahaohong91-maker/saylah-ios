@@ -323,9 +323,11 @@ public actor GeminiClient {
     }
 
     /// Moves to the next model when the current one is over quota, busy,
-    /// missing or too slow.
+    /// missing or too slow. `within` caps the whole of it: once that long has
+    /// passed no further model is started, and each is given only what is left.
     public func generate(apiKey: String, models: [String], system: String, parts: [Prompt.Part], thinking: String = "low",
-                         timeout: TimeInterval = 90) async throws -> GeminiResult {
+                         timeout: TimeInterval = 90, within total: TimeInterval? = nil) async throws -> GeminiResult {
+        let began = Date()
         var unique: [String] = []
         for m in models where !m.isEmpty && !unique.contains(m) { unique.append(m) }
         if unique.isEmpty { throw GeminiError(.model, "Choose a Gemini model in Settings.") }
@@ -333,8 +335,15 @@ public actor GeminiClient {
         var limited: [String] = []
         var last: GeminiError?
         for m in unique {
+            var allowed = timeout
+            if let total = total {
+                let left = total - Date().timeIntervalSince(began)
+                // Not worth starting a model with under two seconds to answer in.
+                if let e = last, left < 2 { throw e }
+                allowed = min(timeout, max(left, 2))
+            }
             do {
-                var r = try await generateOnce(apiKey: apiKey, model: m, system: system, parts: parts, thinking: thinking, timeout: timeout)
+                var r = try await generateOnce(apiKey: apiKey, model: m, system: system, parts: parts, thinking: thinking, timeout: allowed)
                 r.fallbackFrom = tried
                 r.dailyLimited = limited
                 return r

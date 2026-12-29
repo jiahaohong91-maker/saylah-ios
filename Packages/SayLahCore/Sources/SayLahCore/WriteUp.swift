@@ -79,7 +79,7 @@ public enum WriteUp {
                            onDevice: (@Sendable () async throws -> String)? = nil,
                            liveText: (@Sendable () async -> String)? = nil,
                            soundStaysHere: Bool = false,
-                           timeout: TimeInterval = 90, now: Date = Date()) async throws -> Outcome {
+                           timeout: TimeInterval = 90, budget: TimeInterval? = nil, now: Date = Date()) async throws -> Outcome {
         var limited: [String] = []
         func note(_ models: [String]) {
             for m in models where !limited.contains(m) { limited.append(m) }
@@ -91,7 +91,7 @@ public enum WriteUp {
                 // Words alone are quick to tidy: a model that has not answered by then will not.
                 let r = try await client.generate(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
                                                   system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
-                                                  timeout: min(timeout, 45))
+                                                  timeout: min(timeout, 45), within: budget.map { min($0, 45) })
                 note(r.dailyLimited)
                 // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
                 let final = words(r.finalText).isEmpty ? heard : r.finalText
@@ -140,7 +140,7 @@ public enum WriteUp {
         // 3. Gemini hears the recording.
         do {
             let r = try await client.generate(apiKey: apiKey, models: ModelPlan.order(settings, limits: limits, now: now),
-                                              system: system, parts: audioParts, thinking: settings.thinking, timeout: timeout)
+                                              system: system, parts: audioParts, thinking: settings.thinking, timeout: timeout, within: budget)
             note(r.dailyLimited)
             var out = Outcome(transcript: r.transcript, finalText: r.finalText, model: r.model, listener: .gemini)
             out.truncated = r.truncated

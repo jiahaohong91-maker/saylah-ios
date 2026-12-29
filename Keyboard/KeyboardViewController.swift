@@ -1546,7 +1546,7 @@ final class KeyboardViewController: UIInputViewController {
         // Also shows or hides the panel: live text can stop working mid-recording.
         made.onLive = { [weak self] in self?.refreshStatus() }
         made.onEarlyText = { [weak self] text in self?.typeDictation(text, early: true) }
-        made.onBetterText = { [weak self] early, better in self?.replaceEarly(early, with: better) }
+        made.onBetterText = { [weak self] early, better, quiet in self?.replaceEarly(early, with: better, quiet: quiet) }
         made.onNote = { [weak self] message in self?.flash(message, seconds: 6) }
         made.onChange = { [weak self] in self?.refreshStatus() }
         made.onAudioAtRisk = { audio in KeyboardViewController.keepOnDisk(audio) }
@@ -1855,7 +1855,8 @@ final class KeyboardViewController: UIInputViewController {
         pendingEarly = early ? text : nil
         proxy.insertText(text)
         // Live text typed early is swapped for the tidied text; that is the one to follow.
-        if !early { beginWatch(typed: text, before: before) }
+        // A quick tidy typed early is proper text too, and may well be the one that stays.
+        if !early || local?.earlyIsTidy == true { beginWatch(typed: text, before: before) }
         if early { earlyAt = Date() }
         waitingSwap = nil
         lastInserted = text
@@ -1872,8 +1873,22 @@ final class KeyboardViewController: UIInputViewController {
     /// but only if it is still exactly what sits before the cursor. If the
     /// person has typed, deleted, sent or moved on, their text is left alone
     /// (the tidied version is still under Last).
-    private func replaceEarly(_ early: String, with better: String) {
-        replaceEarlyNow(early, with: better)
+    /// `quiet`: the text typed early was a quick tidy, proper text already. The better text
+    /// takes its place only when nothing at all has been touched, and without a word otherwise.
+    private func replaceEarly(_ early: String, with better: String, quiet: Bool = false) {
+        if quiet {
+            lastDictation = Bridge.readLast()
+            let before = proxy.documentContextBeforeInput ?? ""
+            let untouched = pendingEarly == early && lastKeyAt <= earlyAt
+                && KeyboardViewController.lengthOfEarlyText(early, in: before) != nil
+            guard untouched else {
+                if pendingEarly == early { pendingEarly = nil }
+                Bridge.noteOutcome("The quick tidy stays: the text had been sent, moved or edited by then. The better text is under Last.")
+                refreshStatus()
+                return
+            }
+        }
+        replaceEarlyNow(early, with: better, quiet: quiet)
     }
 
     /// How many characters before the cursor are the live text that was typed
@@ -1894,7 +1909,7 @@ final class KeyboardViewController: UIInputViewController {
         return abs(length - early.count) <= max(4, early.count / 20) ? length : nil
     }
 
-    private func replaceEarlyNow(_ early: String, with better: String) {
+    private func replaceEarlyNow(_ early: String, with better: String, quiet: Bool = false) {
         lastDictation = Bridge.readLast()
         guard pendingEarly == early else {
             Bridge.noteOutcome("Live text was typed. The tidied text was NOT put in: something else had been typed since.")
@@ -1924,7 +1939,7 @@ final class KeyboardViewController: UIInputViewController {
                                : "The text changed, so the tidied text was not put in. It is under Last.", seconds: 6, first: true)
             return
         }
-        Bridge.noteOutcome("Live text was typed, then swapped for the tidied text.")
+        Bridge.noteOutcome(quiet ? "The quick tidy was swapped for the better text." : "Live text was typed, then swapped for the tidied text.")
         for _ in 0..<length { proxy.deleteBackward() }
         proxy.insertText(better)
         beginWatch(typed: better, before: before.hasSuffix(early) ? String(before.dropLast(early.count)) : "")
@@ -2170,7 +2185,7 @@ final class KeyboardViewController: UIInputViewController {
         } else if pausedWaiting && KeyboardViewController.paused != nil {
             text = "Paused. Tap the mic to carry on."
         } else if local?.tidying == true {
-            text = "Typed. Tidying…"
+            text = local?.earlyIsTidy == true ? "Typed. Checking the recording…" : "Typed. Tidying…"
         } else if alive && state.phase == .error && !state.message.isEmpty {
             text = state.message
         } else if waitingForApp {

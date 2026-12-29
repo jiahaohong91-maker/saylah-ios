@@ -239,4 +239,40 @@ final class WriteUpTests: XCTestCase {
                                        system: "s", audioParts: audio, onDevice: { "do not lose this" }, now: now)
         XCTAssertEqual(r3.finalText, "do not lose this")
     }
+
+    /// A model that never answers: it waits as long as it is allowed, then times out.
+    final class SilentTransport: HTTPTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _allowed: [TimeInterval] = []
+        var allowed: [TimeInterval] { lock.lock(); defer { lock.unlock() }; return _allowed }
+        func send(_ request: URLRequest) async throws -> (Data, Int) {
+            lock.lock(); _allowed.append(request.timeoutInterval); lock.unlock()
+            try? await Task.sleep(nanoseconds: UInt64(request.timeoutInterval * 1_000_000_000))
+            throw URLError(.timedOut)
+        }
+    }
+
+    func testTheWholeWaitIsCappedNotOnlyEachModel() async throws {
+        // Four models at 3 s each would be 12 s. Capped at 5 s in all, the second is given
+        // only the 2 s that are left and the third and fourth are never started.
+        let silent = SilentTransport()
+        let began = Date()
+        do {
+            _ = try await GeminiClient(transport: silent).generate(apiKey: "k", models: ["a", "b", "c", "d"], system: "s",
+                                                                   parts: Prompt.userParts(heardText: "hello"), timeout: 3, within: 5)
+            XCTFail("nothing answered, so this must fail")
+        } catch let e as GeminiError {
+            XCTAssertEqual(e.kind, .timeout)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 7)
+        XCTAssertEqual(silent.allowed.count, 2, "\(silent.allowed)")
+        XCTAssertEqual(silent.allowed.first, 3)
+        XCTAssertLessThanOrEqual(silent.allowed.last ?? 9, 2.1)
+
+        // Without a cap every model is tried, as before.
+        let all = SilentTransport()
+        _ = try? await GeminiClient(transport: all).generate(apiKey: "k", models: ["a", "b", "c"], system: "s",
+                                                             parts: Prompt.userParts(heardText: "hello"), timeout: 0.2)
+        XCTAssertEqual(all.allowed.count, 3)
+    }
 }

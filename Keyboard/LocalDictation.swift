@@ -37,7 +37,8 @@ final class LocalDictation {
     /// The live text, typed the moment speech ends while the tidied version is still being written.
     var onEarlyText: ((String) -> Void)?
     /// The tidied version of text that `onEarlyText` already typed.
-    var onBetterText: ((_ early: String, _ better: String) -> Void)?
+    /// `quiet`: what was typed early was already tidied, so if the better text cannot go in, nothing need be said.
+    var onBetterText: ((_ early: String, _ better: String, _ quiet: Bool) -> Void)?
     /// Something worth telling the user that is not a failure.
     var onNote: ((String) -> Void)?
     /// The tidied version of text already typed is still being written.
@@ -89,7 +90,16 @@ final class LocalDictation {
     /// Write-ups under way in this process, whichever keyboard started them.
     private(set) static var writeUpsUnderWay = 0
     /// How long one Gemini model is given to answer before the next is tried.
-    static let answerSeconds = 40.0
+    /// A long recording takes longer to write up, so it is given longer.
+    static func answerSeconds(forRecording seconds: Double) -> Double { min(60, max(20, 12 + seconds / 4)) }
+    /// With the best model still silent this long after the stop, the quick tidy is typed.
+    static var quickSeconds = 3.5
+    /// With nothing at all from Gemini this long after the stop, the live text is typed as heard.
+    static var slowSeconds = 8.0
+    /// When the best model is slow, type a quick tidy of the live text rather than wait (see `transcribe`).
+    var quickFirst = true
+    /// What was typed early is already tidied (the quick version), not raw live text.
+    private(set) var earlyIsTidy = false
 
     private static func joined(_ a: String, _ b: String) -> String {
         [a, b].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
@@ -128,6 +138,7 @@ final class LocalDictation {
         job += 1
         tidying = false
         keyboardGone = false
+        earlyIsTidy = false
         shownBefore = carrying?.shown ?? ""
         settledBefore = carrying?.settled
         carriedIn = carrying
@@ -456,6 +467,7 @@ final class LocalDictation {
             if live != nil, s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing, !self.keyboardGone {
                 let out = spaced(heard)
                 self.early = (current, out)
+                self.earlyIsTidy = false
                 self.tidying = true
                 self.liveActive = false
                 self.phase = .idle
@@ -464,17 +476,65 @@ final class LocalDictation {
             return heard
         }
 
+        // Nobody waits on a slow model. The recording is heard by the best model as before, and
+        // when that answers quickly its text is typed and that is all. When it has not answered
+        // a few seconds after the stop, a quick tidy of the live text (words alone, which a
+        // Flash-Lite model does in a second or two) is typed instead, and the better text takes
+        // its place when it comes, if nothing has been touched. And when Gemini does not answer
+        // at all, the live text goes in as heard rather than leave the keyboard on "Writing…".
+        let limits = Kit.limits()
+        let began = Date()
+        func typeEarly(_ text: String, tidy: Bool, outcome: String) {
+            guard job == current, finishedJob != current, phase == .writing, !keyboardGone, early?.job != current else { return }
+            early = (current, text)
+            earlyIsTidy = tidy
+            tidying = true
+            liveActive = false
+            phase = .idle
+            Bridge.noteOutcome(outcome)
+            onEarlyText?(text)
+        }
+        func wait(until seconds: Double) async {
+            let left = seconds - Date().timeIntervalSince(began)
+            if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
+        }
+        if quickFirst, live != nil, !s.typeLiveFirst {
+            let quickAfter = LocalDictation.quickSeconds, rawAfter = LocalDictation.slowSeconds
+            let bestOut = ModelPlan.bestModelsOut(s, limits: limits)
+            Task { @MainActor [weak self] in
+                let heard = await heardTask.value
+                guard !heard.isEmpty, let self = self, self.job == current else { return }
+                Task { @MainActor [weak self] in
+                    await wait(until: rawAfter)
+                    guard self != nil else { return }
+                    typeEarly(spaced(heard), tidy: false, outcome: "Gemini had not answered after \(Int(rawAfter)) s: the live text was typed first.")
+                }
+                // With the best models used up, the write-up below is this same tidy of the live text.
+                // And a best model that answers within a second needs no second request at all.
+                await wait(until: quickAfter * 0.3)
+                guard !bestOut, self.job == current, self.finishedJob != current, self.phase == .writing else { return }
+                guard let quick = try? await gemini.generate(apiKey: pack.key, models: ModelPlan.tidyOrder(s, limits: limits), system: system,
+                                                             parts: Prompt.userParts(heardText: heard), thinking: s.thinking,
+                                                             timeout: 8, within: 8) else { return }
+                let tidy = TextRules.applyAlways(quick.finalText, corrections: corrections).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !tidy.isEmpty else { return }
+                await wait(until: quickAfter)
+                typeEarly(spaced(tidy), tidy: true, outcome: "The best model had not answered after \(Int(Date().timeIntervalSince(began))) s: a quick tidy (\(quick.model)) was typed first.")
+            }
+        }
+
         // Whisper on this iPhone, where the keyboard can run it and the settings allow it.
         var whisper: (@Sendable () async throws -> String)?
         if s.onDevice != .off, OnDevice.usableInKeyboard {
             whisper = { try await OnDevice.hearInKeyboard(pcm16: audio) }
         }
+        let answer = LocalDictation.answerSeconds(forRecording: Double(audio.count) / (WebAudioCapture.sampleRate * 2))
         do {
             // Who listens (Gemini, Whisper here, or the live text) is decided in WriteUp.
-            let r = try await WriteUp.run(client: gemini, apiKey: pack.key, settings: s, limits: Kit.limits(), system: system, audioParts: parts,
+            let r = try await WriteUp.run(client: gemini, apiKey: pack.key, settings: s, limits: limits, system: system, audioParts: parts,
                                           onDevice: whisper, liveText: { await heardTask.value },
                                           soundStaysHere: s.onDevice == .always && OnDevice.isDownloaded,
-                                          timeout: LocalDictation.answerSeconds)
+                                          timeout: answer, budget: answer * 2)
             Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: corrections)
@@ -491,6 +551,17 @@ final class LocalDictation {
                 }
                 return
             }
+            if let typedEarly = typedEarly, earlyIsTidy, !r.tidied {
+                // The better model could not be reached, and all it has to offer is the untidied
+                // words. The quick version, already typed, is the better text: it stays.
+                let unchanged = current == job
+                let words = typedEarly.trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = keep(transcript: transcript, finalText: words, model: r.model, truncated: false)
+                Bridge.noteOutcome("Kept the quick tidy: the better text could not be made. " + r.problem)
+                settle(job: current)
+                if unchanged, cutShort == current { onNote?(LocalDictation.cutShortNote) }
+                return
+            }
             let out = keep(transcript: transcript, finalText: finalText, model: r.model, truncated: r.truncated)
             // The words are as heard when the tidy-up could not be done: say so, and why.
             var note = cutShort == current ? LocalDictation.cutShortNote : ""
@@ -501,13 +572,17 @@ final class LocalDictation {
                 case .gemini: break
                 }
             }
+            let took = "\(Int(Date().timeIntervalSince(began).rounded())) s"
+            let via = r.fallbackFrom.isEmpty ? "" : ", after no answer from " + r.fallbackFrom.joined(separator: ", ")
             if let typedEarly = typedEarly {
                 let unchanged = current == job
+                let quiet = earlyIsTidy
                 settle(job: current)
                 if unchanged, out != typedEarly {
-                    onBetterText?(typedEarly, out)
+                    Bridge.noteOutcome("The better text came after \(took). \(r.model)\(via)")
+                    onBetterText?(typedEarly, out, quiet)
                 } else if unchanged, note.isEmpty {
-                    Bridge.noteOutcome("Live text was typed. The tidied text came out the same.")
+                    Bridge.noteOutcome("The text typed first and the better text came out the same. \(took)")
                 }
                 if unchanged, !note.isEmpty {
                     Bridge.noteOutcome(note)
@@ -522,7 +597,7 @@ final class LocalDictation {
             endLiveText()
             phase = .idle
             // How it ended, in the keyboard's words and none of the speaker's (shown in the app's Keyboard speed screen).
-            Bridge.noteOutcome(note.isEmpty ? "Tidied text typed. \(r.model)" : note)
+            Bridge.noteOutcome(note.isEmpty ? "Tidied text typed after \(took). \(r.model)\(via)" : note)
             onText?(out)
             if !note.isEmpty { onNote?(note) }
         } catch {
@@ -532,8 +607,15 @@ final class LocalDictation {
                 let stillHere = current == job
                 let words = (early?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !words.isEmpty { _ = keep(transcript: words, finalText: words, model: LiveText.model, truncated: false) }
+                let quick = earlyIsTidy
                 settle(job: current)
-                if stillHere { onNote?("Kept the live text. \(error.localizedDescription)") }
+                // A quick tidy is proper text already: nothing for the person to do or know.
+                if quick {
+                    Bridge.noteOutcome("Kept the quick tidy: the better text could not be made. \(error.localizedDescription)")
+                } else if stillHere {
+                    Bridge.noteOutcome("Kept the live text, untidied. \(error.localizedDescription)")
+                    onNote?("Kept the live text. \(error.localizedDescription)")
+                }
                 return
             }
             finishWithProblem(error.localizedDescription, job: current)
