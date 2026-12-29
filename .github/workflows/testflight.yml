@@ -14,6 +14,16 @@ on:
         description: "Version shown to testers (for example 0.1.0). Leave empty to use Config/Shared.xcconfig."
         required: false
         default: ""
+      untested:
+        description: "Upload even though this commit has not passed Build and test. Leave off."
+        type: boolean
+        required: false
+        default: false
+
+# The job reads the repository and its own workflow runs, nothing more.
+permissions:
+  contents: read
+  actions: read
 
 concurrency:
   group: testflight
@@ -23,18 +33,30 @@ jobs:
   upload:
     runs-on: macos-26
     timeout-minutes: 60
+    # Each secret is handed only to the steps that need it, not to the whole job.
     env:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
       PRIVACY_URL: ${{ vars.PRIVACY_URL }}
       VERSION_INPUT: ${{ inputs.version }}
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check this commit passed the full build and test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNTESTED: ${{ inputs.untested }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" -q '.total_count')
+          if [ "${passed:-0}" -ge 1 ]; then echo "Build and test passed on this commit."; exit 0; fi
+          if [ "$UNTESTED" = "true" ]; then echo "NOTE: uploading a commit that has not passed Build and test, as asked."; exit 0; fi
+          echo "This commit has not passed the Build and test workflow. Run that first, then upload."
+          exit 1
       - name: Check the secrets are set
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
         run: |
           missing=""
           for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 TEAM_ID BUNDLE_ID; do
@@ -50,12 +72,21 @@ jobs:
           brew install xcodegen
           xcodegen generate
       - name: Prepare signing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pyjwt cryptography
           export KEYCHAIN_PASSWORD="$(uuidgen)"
           "$RUNNER_TEMP/venv/bin/python" Tools/asc_signing.py "$RUNNER_TEMP/signing"
       - name: Archive
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
         run: |
           set -o pipefail
           EXTRA=()
@@ -87,6 +118,12 @@ jobs:
           codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -qF "$APP_GROUP"
           codesign -d --entitlements - --xml "$APP/PlugIns/SayLahKeyboard.appex" 2>/dev/null | grep -qF "$APP_GROUP"
       - name: Upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/asc"

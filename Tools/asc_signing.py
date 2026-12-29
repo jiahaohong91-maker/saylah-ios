@@ -196,7 +196,13 @@ def main():
     cert_path = os.path.join(out_dir, "cert.cer")
     with open(cert_path, "wb") as f:
         f.write(base64.b64decode(made["data"]["attributes"]["certificateContent"]))
-    print("distribution certificate created:", made["data"]["attributes"].get("name", ""))
+    # The certificate carries the account holder's name. This log is public, so
+    # the name is never printed, and it is masked in case a later step echoes it.
+    holder = (made["data"]["attributes"].get("name") or "").strip()
+    for secret in {holder, holder.split(":", 1)[-1].strip()}:
+        if len(secret) > 3:
+            print(f"::add-mask::{secret}")
+    print("distribution certificate created")
 
     # 4. A temporary keychain holding the certificate and its key.
     keychain = os.path.join(out_dir, "signing.keychain-db")
