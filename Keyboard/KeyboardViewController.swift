@@ -1530,9 +1530,13 @@ final class KeyboardViewController: UIInputViewController {
     private func prepareLocalMic(config: Bridge.Config) -> LocalDictation? {
         guard localMicAllowed, config.localMic, config.ready, config.hasKey, fullAccess, !localMicBroken,
               Bridge.container != nil, let root = view else { return nil }
-        // Whisper is to hear every dictation, and it cannot run in this keyboard: the app
-        // records instead, where it can. The keyboard would have nothing to do but send the sound to Gemini.
-        if config.soundStaysHere && !OnDevice.usableInKeyboard && !(local?.isBusy ?? false) { return nil }
+        // Whisper is to hear every dictation, and it cannot run in this keyboard. With live text
+        // on, the words are there already (the sound went to Gemini's streaming model as it was
+        // spoken), so the keyboard stays put and has those words tidied; the recording itself is
+        // still not sent. Only with live text off is there nothing to go on: then the app, where
+        // Whisper can run, records instead.
+        let liveWords = Kit.read()?.settings.liveText ?? false
+        if config.soundStaysHere && !OnDevice.usableInKeyboard && !liveWords && !(local?.isBusy ?? false) { return nil }
         if let local = local { return local }
         let source = audioSourceOverride ?? WebAudioCapture()
         let made = LocalDictation(source: source)

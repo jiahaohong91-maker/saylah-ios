@@ -27,8 +27,14 @@ struct ListeningView: View {
             case .transcribing:
                 ProgressView()
                     .controlSize(.large)
-                Text("Writing…")
+                Text(model.whisperLoading ? "Loading Whisper…" : "Writing…")
                     .font(.largeTitle.bold())
+                if model.whisperLoading {
+                    Text("The first time after an update this can take a minute. Your recording is kept.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 28)
+                }
             case .error(let message):
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.largeTitle)

@@ -151,6 +151,7 @@ enum OnDevice {
 
     /// Removes the model and everything recorded about it.
     static func delete() {
+        loadedInApp = false
         instance = nil
         if let base = base { try? FileManager.default.removeItem(at: base) }
         if let file = stateFile { try? FileManager.default.removeItem(at: file) }
@@ -181,6 +182,7 @@ enum OnDevice {
 
     /// For the tests: forget the model made so far.
     static func reset() {
+        loadedInApp = false
         instance = nil
     }
 
@@ -206,6 +208,33 @@ enum OnDevice {
     /// Whisper can be used by the app: it is downloaded and there is a model to run.
     static var usableInApp: Bool { isDownloaded && makeModel != nil }
 
+    /// Told when the app starts and stops loading the model, which can take a minute the
+    /// first time after an update: the app says so rather than look stuck.
+    static var onLoadingInApp: ((Bool) -> Void)?
+    private static var loadingInApp: Task<Double, Error>?
+    private static var loadedInApp = false
+
+    /// Loads the model once: a dictation that ends while it is still loading waits for
+    /// that load, and does not start a second one beside it.
+    @MainActor
+    private static func loadOnce(_ model: SpeechModel) async throws -> Double {
+        if loadedInApp { return try await model.load() }
+        if let underWay = loadingInApp {
+            _ = try await underWay.value
+            return 0
+        }
+        let task = Task { @MainActor in try await model.load() }
+        loadingInApp = task
+        onLoadingInApp?(true)
+        defer {
+            loadingInApp = nil
+            onLoadingInApp?(false)
+        }
+        let seconds = try await task.value
+        loadedInApp = true
+        return seconds
+    }
+
     /// Brings the model into memory in the app and notes how long it took.
     /// The first time, this is also when the small word table it needs is fetched.
     @MainActor
@@ -214,7 +243,7 @@ enum OnDevice {
         guard let model = model() else { throw Problem.noModel }
         var reading = read().app
         reading.freeBeforeMB = freeMB()
-        let loaded = try await model.load()
+        let loaded = try await loadOnce(model)
         if loaded > 0 { reading.loadSeconds = rounded(loaded) }
         reading.freeAfterMB = freeMB()
         reading.at = Date().timeIntervalSince1970
@@ -230,7 +259,7 @@ enum OnDevice {
         guard let model = model() else { throw Problem.noModel }
         var reading = read().app
         reading.freeBeforeMB = freeMB()
-        let loaded = try await model.load()
+        let loaded = try await loadOnce(model)
         if loaded > 0 { reading.loadSeconds = rounded(loaded) }
         let began = Date()
         let text = try await model.transcribe(pcm16: pcm16)
@@ -247,6 +276,7 @@ enum OnDevice {
     /// Lets go of the model's memory (the app going to the background, a memory warning).
     @MainActor
     static func unload() async {
+        loadedInApp = false
         await instance?.unload()
     }
 

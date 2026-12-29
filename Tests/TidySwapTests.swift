@@ -78,7 +78,7 @@ final class TidySwapTests: XCTestCase {
         XCTAssertEqual(rig.field.text, "", "the live text is shown on the keyboard, not typed")
         await waitUntil("the words are typed") { !rig.field.text.isEmpty }
         XCTAssertEqual(rig.field.text, typed, "the first thing typed is the tidied text")
-        XCTAssertTrue(outcomes.last?.hasPrefix("Tidied text typed.") ?? false, outcomes.last ?? "nothing noted")
+        XCTAssertTrue(outcomes.last?.hasPrefix("Tidied text typed after") ?? false, outcomes.last ?? "nothing noted")
     }
 
     func testTheSwapIsNeverSkippedInSilence() async throws {

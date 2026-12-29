@@ -53,7 +53,7 @@ struct WhisperView: View {
             } header: {
                 Text("When it listens")
             } footer: {
-                Text("Whisper only does the listening. Its words still go to Gemini as text to be tidied into lists and paragraphs; with no signal you get the words as heard.\n\nWith “For every dictation”, a recording is never sent to Gemini: if Whisper cannot make out the words, you are told and nothing is sent. With the middle choice, Gemini may still hear a recording that Whisper could not.\n\nLive text is separate: while it is on, the sound goes to Gemini as you speak.")
+                Text("Whisper only does the listening. Its words still go to Gemini as text to be tidied into lists and paragraphs; with no signal you get the words as heard.\n\nWith “For every dictation”, a recording is never sent to Gemini: if Whisper cannot make out the words, you are told and nothing is sent. With the middle choice, Gemini may still hear a recording that Whisper could not.\n\nLive text is separate: while it is on, the sound goes to Gemini as you speak.\n\nOn the keyboard, where Whisper usually cannot run: with “For every dictation” and live text on, the keyboard stays where you are and has the live text's words tidied, which is quick but is not Whisper's hearing. With live text off, the mic opens SayLah so that Whisper can listen. For Gemini's best hearing on the keyboard, pick the first choice.")
             }
 
             if model.whisperDownloaded {
@@ -85,7 +85,7 @@ struct WhisperView: View {
                 } header: {
                     Text("In the keyboard")
                 } footer: {
-                    Text("A keyboard is allowed far less memory than an app, and iOS closes one that uses too much. Tap the button, switch to any app, bring up the SayLah keyboard and wait about half a minute. If the keyboard vanishes, that was iOS closing it: bring it back once more, then return here for the result. The keyboard only uses Whisper once this trial has passed. Until then, or if it cannot run there, the keyboard uses the live text or Gemini instead, or hands the dictation to the app when Whisper is set to hear every dictation.")
+                    Text("A keyboard is allowed far less memory than an app, and iOS closes one that uses too much. Tap the button, switch to any app, bring up the SayLah keyboard and wait about half a minute. If the keyboard vanishes, that was iOS closing it: bring it back once more, then return here for the result. The keyboard only uses Whisper once this trial has passed. Until then, or if it cannot run there, the keyboard uses the live text or Gemini instead. Only with Whisper set to hear every dictation and live text off does it hand the dictation to the app.")
                 }
             }
         }

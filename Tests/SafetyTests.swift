@@ -304,6 +304,22 @@ final class SafetyTests: XCTestCase {
         await pause(0.5)
         XCTAssertEqual(rig.field.text, "")
 
+        // With live text on, the words are heard as they are spoken, so there is something
+        // to go on without the recording: the keyboard records where it is, and nobody is
+        // sent into the app.
+        AppModel.shared.update { $0.liveText = true }
+        config = SayLah.Bridge.readConfig()
+        config.soundStaysHere = true
+        SayLah.Bridge.writeConfig(config)
+        rig.keyboard.loadConfig()
+        rig.tapMic()
+        XCTAssertTrue(mic.isCapturing, "with live text on, the mic key does not leave the app being typed in")
+        XCTAssertEqual(asked.count, 1, "the app is not asked again")
+        rig.keyboard.cancelButton.sendActions(for: .touchUpInside)
+        XCTAssertFalse(mic.isCapturing)
+        AppModel.shared.update { $0.liveText = false }
+        config = SayLah.Bridge.readConfig()
+
         // Without that setting, the keyboard records as usual.
         config.soundStaysHere = false
         SayLah.Bridge.writeConfig(config)

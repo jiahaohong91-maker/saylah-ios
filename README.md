@@ -190,7 +190,10 @@ large allowance. The order is decided in one place, `WriteUp.swift`:
    Whisper on this iPhone; about 630 MB, once) and it is set to listen. By
    default that is when both of the best Gemini models are used up for the
    day, or Gemini cannot be reached. It can also be set to every dictation,
-   or never.
+   or never. Set to every dictation, the app loads it as soon as it starts.
+   The keyboard, where Whisper usually cannot run, then has the live text's
+   words tidied instead and stays in the app you are typing in; only with
+   live text off does it hand the dictation to SayLah.
 2. Otherwise, when the best models are used up, **the live text**: Gemini's
    streaming model has already heard the recording, and in testing it heard
    about as well as the best model.

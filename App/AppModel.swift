@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var whisperBusy = false
     @Published private(set) var whisperProblem = ""
     @Published private(set) var whisperTest = ""
+    /// The model is being brought into memory, for a dictation or ahead of one.
+    @Published private(set) var whisperLoading = false
 
     static var isUITest: Bool { TestSupport.isUITest }
 
@@ -85,6 +87,17 @@ final class AppModel: ObservableObject {
         syncKeyboardConfig()
         importKeyboardDictations()
         importLearnedWords()
+        OnDevice.onLoadingInApp = { loading in
+            Task { @MainActor in AppModel.shared.whisperLoading = loading }
+        }
+        preloadWhisper()
+    }
+
+    /// With Whisper set to hear every dictation, it is loaded as soon as the app starts rather
+    /// than when the first dictation ends: loading can take a minute the first time after an update.
+    func preloadWhisper() {
+        guard settings.onDevice == .always, OnDevice.usableInApp, !TestSupport.fake, !AppModel.isUITest else { return }
+        Task { @MainActor in try? await OnDevice.loadInApp() }
     }
 
     // MARK: settings
@@ -104,6 +117,7 @@ final class AppModel: ObservableObject {
         if before.keepMicMinutes != settings.keepMicMinutes && settings.keepMicMinutes == 0 {
             dictation.shutdownMic()
         }
+        if before.onDevice != settings.onDevice { preloadWhisper() }
         syncKeyboardConfig()
     }
 

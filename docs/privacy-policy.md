@@ -88,8 +88,10 @@ Which of the two listens depends on "When it listens":
 
 - "For every dictation": the recording is never sent to Gemini. If Whisper
   cannot make out any words, or cannot run where you are dictating, you are
-  told so and nothing is sent. The keyboard hands such dictations to the app
-  unless Whisper has been shown to run inside the keyboard.
+  told so and nothing is sent. On the keyboard, where Whisper usually cannot
+  run: with live text on, the words the live text heard are sent to Gemini as
+  text to be tidied, and the recording is still not sent; with live text off,
+  the keyboard hands the dictation to the app, where Whisper listens.
 - "When Gemini's best is used up, or no signal": Gemini normally hears the
   recording, and Whisper steps in only then. If Whisper in turn hears
   nothing, the recording may still go to Gemini.

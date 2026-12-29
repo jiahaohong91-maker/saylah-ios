@@ -500,7 +500,10 @@ final class LocalDictation {
         }
         if quickFirst, live != nil, !s.typeLiveFirst {
             let quickAfter = LocalDictation.quickSeconds, rawAfter = LocalDictation.slowSeconds
-            let bestOut = ModelPlan.bestModelsOut(s, limits: limits)
+            // The write-up below is itself a tidy of the live text when the best models are used up,
+            // or when Whisper is to hear everything and cannot run here: no second one is needed.
+            let wordsOnly = ModelPlan.bestModelsOut(s, limits: limits)
+                || (s.onDevice == .always && OnDevice.isDownloaded && !OnDevice.usableInKeyboard)
             Task { @MainActor [weak self] in
                 let heard = await heardTask.value
                 guard !heard.isEmpty, let self = self, self.job == current else { return }
@@ -509,10 +512,9 @@ final class LocalDictation {
                     guard self != nil else { return }
                     typeEarly(spaced(heard), tidy: false, outcome: "Gemini had not answered after \(Int(rawAfter)) s: the live text was typed first.")
                 }
-                // With the best models used up, the write-up below is this same tidy of the live text.
-                // And a best model that answers within a second needs no second request at all.
+                // A best model that answers within a second needs no second request at all.
                 await wait(until: quickAfter * 0.3)
-                guard !bestOut, self.job == current, self.finishedJob != current, self.phase == .writing else { return }
+                guard !wordsOnly, self.job == current, self.finishedJob != current, self.phase == .writing else { return }
                 guard let quick = try? await gemini.generate(apiKey: pack.key, models: ModelPlan.tidyOrder(s, limits: limits), system: system,
                                                              parts: Prompt.userParts(heardText: heard), thinking: s.thinking,
                                                              timeout: 8, within: 8) else { return }

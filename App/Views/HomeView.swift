@@ -133,7 +133,7 @@ struct HomeView: View {
     private var buttonTitle: String {
         switch dictation.phase {
         case .listening: return "Stop"
-        case .transcribing: return "Writing…"
+        case .transcribing: return model.whisperLoading ? "Loading Whisper…" : "Writing…"
         default: return "Start dictating"
         }
     }

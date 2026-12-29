@@ -99,7 +99,9 @@ With Settings > Keyboard > "Record inside the keyboard" switched off:
 - [ ] Mixed English and Mandarin: note what Whisper does with the Mandarin parts
 - [ ] In flight mode, a dictation in the app still types the words (untidied) and says so
 - [ ] "Try it in the keyboard", then bring up the keyboard in another app and wait: note whether it says Works or Does not work, and the memory figures
-- [ ] If it works in the keyboard: with "For every dictation", a keyboard dictation types text without leaving the app you are in
+- [ ] With "For every dictation" and live text on: the keyboard's mic records in the keyboard, without opening SayLah, and types tidied text
+- [ ] With "For every dictation" and live text off: the keyboard's mic opens SayLah. If Whisper is still loading it says "Loading Whisper…", and the text comes when it is ready
+- [ ] With "For every dictation": closing SayLah completely and opening it again does not make it close by itself
 - [ ] If the keyboard vanishes during the trial, it comes back and typing still works
 
 ## Things that should not happen
