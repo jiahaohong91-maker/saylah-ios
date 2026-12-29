@@ -630,15 +630,18 @@ final class LiveTextTests: XCTestCase {
 
     func testTheNewSwitchesAreOnByDefaultAndSurviveOlderSettings() throws {
         let fresh = AppSettings()
-        XCTAssertTrue(fresh.liveText && fresh.typeLiveFirst && fresh.holdToTalk)
+        XCTAssertTrue(fresh.liveText && fresh.holdToTalk)
+        XCTAssertFalse(fresh.typeLiveFirst, "the tidied text is what gets typed, unless asked otherwise")
         let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"model": "gemini-3.5-flash-lite"}"#.utf8))
-        XCTAssertTrue(old.liveText && old.typeLiveFirst && old.holdToTalk, "settings saved before these existed get the defaults")
+        XCTAssertTrue(old.liveText && !old.typeLiveFirst && old.holdToTalk, "settings saved before these existed get the defaults")
         var off = AppSettings()
         off.liveText = false
         off.holdToTalk = false
         let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
         XCTAssertFalse(back.liveText)
         XCTAssertFalse(back.holdToTalk)
-        XCTAssertTrue(back.typeLiveFirst)
+        XCTAssertFalse(back.typeLiveFirst)
+        off.typeLiveFirst = true
+        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off)).typeLiveFirst)
     }
 }

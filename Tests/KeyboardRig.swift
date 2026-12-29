@@ -12,7 +12,9 @@ final class FakeTextField: NSObject, UITextDocumentProxy {
     var keyboardType: UIKeyboardType = .default
     let documentIdentifier = UUID()
 
-    var documentContextBeforeInput: String? { text.isEmpty ? nil : text }
+    /// Some apps tell a keyboard nothing about the text around the cursor.
+    var hidesText = false
+    var documentContextBeforeInput: String? { text.isEmpty || hidesText ? nil : text }
     var documentContextAfterInput: String? { nil }
     var selectedText: String? { nil }
     var documentInputMode: UITextInputMode? { nil }

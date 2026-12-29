@@ -72,6 +72,16 @@ final class AppModel: ObservableObject {
         if !TestSupport.fake && !AppModel.isUITest && OnDevice.makeModel == nil {
             OnDevice.makeModel = { WhisperSpeechModel() }
         }
+        // Once, for people who had the app before build 18: "Type it at once, tidy after" was on
+        // from the start, and on some apps the tidied text never replaced the live text. It is
+        // switched off; anyone who wants it can switch it back on.
+        if !TestSupport.fake && !AppModel.isUITest && UserDefaults.standard.integer(forKey: "settingsStep") < 1 {
+            UserDefaults.standard.set(1, forKey: "settingsStep")
+            if settings.typeLiveFirst {
+                store.update { $0.typeLiveFirst = false }
+                settings = store.settings
+            }
+        }
         syncKeyboardConfig()
         importKeyboardDictations()
         importLearnedWords()
@@ -636,6 +646,7 @@ final class AppModel: ObservableObject {
         Kit.clearLimits()
         Bridge.clearLast()
         Bridge.clearTyping()
+        Bridge.clearOutcomes()
         _ = Kit.drainLearned()
         _ = Kit.drain()
         OnDevice.delete()

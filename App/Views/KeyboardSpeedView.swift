@@ -4,6 +4,7 @@ import SwiftUI
 /// this iPhone. Counts and times only; nothing that was typed is kept.
 struct KeyboardSpeedView: View {
     @State private var times: Bridge.Typing?
+    @State private var outcomes: [Bridge.Outcome] = []
 
     private func ms(_ value: Double) -> String {
         value < 10 ? String(format: "%.1f ms", value) : String(format: "%.0f ms", value)
@@ -54,18 +55,46 @@ struct KeyboardSpeedView: View {
             }
 
             Section {
-                Button("Refresh") { times = Bridge.readTyping() }
+                if outcomes.isEmpty {
+                    Text("No dictation on the keyboard yet.")
+                        .foregroundStyle(Color.secondary)
+                } else {
+                    ForEach(Array(outcomes.reversed().enumerated()), id: \.offset) { _, outcome in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(outcome.what)
+                            Text(Date(timeIntervalSince1970: outcome.at).formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption)
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("How the last dictations ended")
+            } footer: {
+                Text("What the keyboard did with each of its last few dictations, newest first. None of their words are kept here. If a text came out untidied, this says why.")
+            }
+
+            Section {
+                Button("Refresh") {
+                    times = Bridge.readTyping()
+                    outcomes = Bridge.readOutcomes()
+                }
                 Button("Start again", role: .destructive) {
                     Bridge.clearTyping()
+                    Bridge.clearOutcomes()
+                    outcomes = []
                     times = nil
                 }
                 .accessibilityIdentifier("speed-reset")
             } footer: {
-                Text("If typing feels slow, type for a minute, then send a screenshot of this screen.")
+                Text("If typing feels slow, type for a minute, then send a screenshot of this screen. If a dictation came out untidied, send a screenshot straight after it.")
             }
         }
         .navigationTitle("Keyboard speed")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { times = Bridge.readTyping() }
+        .onAppear {
+            times = Bridge.readTyping()
+            outcomes = Bridge.readOutcomes()
+        }
     }
 }

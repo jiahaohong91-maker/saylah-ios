@@ -504,13 +504,25 @@ final class LocalDictation {
             if let typedEarly = typedEarly {
                 let unchanged = current == job
                 settle(job: current)
-                if unchanged, out != typedEarly { onBetterText?(typedEarly, out) }
-                if unchanged, !note.isEmpty { onNote?(note) }
+                if unchanged, out != typedEarly {
+                    onBetterText?(typedEarly, out)
+                } else if unchanged, note.isEmpty {
+                    Bridge.noteOutcome("Live text was typed. The tidied text came out the same.")
+                }
+                if unchanged, !note.isEmpty {
+                    Bridge.noteOutcome(note)
+                    onNote?(note)
+                }
                 return
             }
-            guard current == job else { return }
+            guard current == job else {
+                Bridge.noteOutcome("Written up after the wait was given up: kept under Last, not typed.")
+                return
+            }
             endLiveText()
             phase = .idle
+            // How it ended, in the keyboard's words and none of the speaker's (shown in the app's Keyboard speed screen).
+            Bridge.noteOutcome(note.isEmpty ? "Tidied text typed. \(r.model)" : note)
             onText?(out)
             if !note.isEmpty { onNote?(note) }
         } catch {
@@ -540,6 +552,7 @@ final class LocalDictation {
         guard current == job else { return }
         endLiveText()
         phase = .idle
+        Bridge.noteOutcome("Nothing typed: " + message)
         onProblem?(message, false)
     }
 }

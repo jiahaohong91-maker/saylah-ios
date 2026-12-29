@@ -261,4 +261,23 @@ enum Bridge {
     static func clearTyping() {
         if let url = container?.appendingPathComponent("typing.json") { try? FileManager.default.removeItem(at: url) }
     }
+
+    /// How a recent dictation on the keyboard ended, in SayLah's own words and
+    /// none of the speaker's: for finding out why a text came out untidied.
+    struct Outcome: Codable, Equatable {
+        var at: Double
+        var what: String
+    }
+
+    static func readOutcomes() -> [Outcome] { read("outcomes.json", [Outcome].self) ?? [] }
+
+    static func noteOutcome(_ what: String) {
+        var all = readOutcomes()
+        all.append(Outcome(at: Date().timeIntervalSince1970, what: what))
+        write("outcomes.json", Array(all.suffix(12)))
+    }
+
+    static func clearOutcomes() {
+        if let url = container?.appendingPathComponent("outcomes.json") { try? FileManager.default.removeItem(at: url) }
+    }
 }

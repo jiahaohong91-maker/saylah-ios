@@ -58,8 +58,9 @@ iPhone, and note what happened for any that fail.
 - [ ] The first time, if it says SayLah may not use the microphone, opening SayLah once and allowing it fixes that
 - [ ] While it listens, the keys give way to your words, about a second behind your voice
 - [ ] Mixed English and Mandarin shows in both scripts in the live text
-- [ ] Tapping the red button types the live text at once, and "Undo" appears
-- [ ] A second or two later the tidied version takes its place (status goes from "Typed. Tidying…" to "Typed")
+- [ ] Tapping the red button shows "Writing…", then types the tidied text, and "Undo" appears
+- [ ] SayLah > Settings > Keyboard speed lists that dictation as "Tidied text typed."
+- [ ] With "Type it at once, tidy after" switched on: tapping the red button types the live text at once, and a second or two later the tidied version takes its place (status goes from "Typed. Tidying…" to "Typed"). If it does not, note what the keyboard says and what Keyboard speed lists
 - [ ] In WhatsApp, if you tap Send before the tidied version arrives, nothing else changes
 - [ ] If you type a letter before the tidied version arrives, your text is left alone
 - [ ] Holding the mic key while speaking and letting go types the text; the first word is not cut off

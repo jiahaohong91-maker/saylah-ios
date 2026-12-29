@@ -172,7 +172,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Show the words on the keyboard while speaking (Gemini's streaming speech model).
     public var liveText = true
     /// Type the live text the moment speech ends, then swap in the tidied version.
-    public var typeLiveFirst = true
+    public var typeLiveFirst = false
     /// Holding the keyboard's mic key records until it is let go.
     public var holdToTalk = true
     /// When Whisper on this iPhone listens instead of Gemini. Nothing happens until its model is downloaded.

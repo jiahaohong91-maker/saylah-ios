@@ -105,7 +105,8 @@ you tap its microphone button, to send that recording to Gemini, and to pass
 messages to the SayLah app on your iPhone. The keyboard does not keep a
 record of what you type and does not send your typing anywhere. It counts
 key presses and times them, without the letters, so that slow typing can be
-found and fixed. To type the way you do, it keeps three small lists on your
+found and fixed. It also notes how each of the last few dictations ended
+("Tidied text typed", for example), without any of their words. To type the way you do, it keeps three small lists on your
 iPhone: words it corrected that you changed back twice (so it leaves them
 alone), which Chinese character you picked for a pinyin spelling, and pairs
 of everyday words you corrected once after a dictation (so it can tell a

@@ -158,9 +158,11 @@ final class KeyboardViewController: UIInputViewController {
     private var heardListeningHere = false
     /// What Undo would take out, to check it is still there.
     private var lastInserted = ""
-    /// When live text was typed early, and when the text field last changed.
+    /// When live text was typed early.
     private var earlyAt = Date.distantPast
-    private var textChangedAt = Date.distantPast
+    /// A tidied text that could not be swapped in because the app shows the keyboard
+    /// nothing of its text field: a tap on Last swaps it in.
+    private var waitingSwap: (early: String, better: String, at: Date)?
     /// Shared by every keyboard in this process: iOS may make a new one each time the keyboard shows.
     static var held: HeldDictation?
     /// Asks iOS to let the write-up finish after the keyboard has closed.
@@ -405,7 +407,6 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        textChangedAt = Date()
         if watch != nil { watchDirty = true }
         dropCompositionIfTheAppEndedIt()
         updateShiftForContext()
@@ -1810,6 +1811,20 @@ final class KeyboardViewController: UIInputViewController {
     /// Types the most recent dictation again.
     @objc private func typeLastAgain() {
         guard let last = Bridge.readLast() else { return }
+        if let swap = waitingSwap {
+            waitingSwap = nil
+            // Asked for by a tap, soon after, with nothing typed in between: the live text gives way to the tidied text.
+            if Date().timeIntervalSince(swap.at) < 90, lastKeyAt <= earlyAt, (proxy.documentContextBeforeInput ?? "").isEmpty {
+                for _ in 0..<swap.early.count { proxy.deleteBackward() }
+                proxy.insertText(swap.better)
+                lastInserted = swap.better
+                lastInsertCount = swap.better.count
+                undoUntil = Date().addingTimeInterval(8)
+                Bridge.noteOutcome("The tidied text was swapped in by a tap on Last.")
+                refreshStatus()
+                return
+            }
+        }
         typeDictation(last.text)
         let shown = defaults.integer(forKey: "lastHintShown")
         if shown < 3 && !last.exact.isEmpty && last.exact.trimmingCharacters(in: .whitespaces) != last.text.trimmingCharacters(in: .whitespaces) {
@@ -1842,6 +1857,7 @@ final class KeyboardViewController: UIInputViewController {
         // Live text typed early is swapped for the tidied text; that is the one to follow.
         if !early { beginWatch(typed: text, before: before) }
         if early { earlyAt = Date() }
+        waitingSwap = nil
         lastInserted = text
         lastInsertCount = text.count
         undoUntil = Date().addingTimeInterval(8)
@@ -1857,25 +1873,59 @@ final class KeyboardViewController: UIInputViewController {
     /// person has typed, deleted, sent or moved on, their text is left alone
     /// (the tidied version is still under Last).
     private func replaceEarly(_ early: String, with better: String) {
+        replaceEarlyNow(early, with: better)
+    }
+
+    /// How many characters before the cursor are the live text that was typed
+    /// early, or nil when it is no longer there to be replaced.
+    static func lengthOfEarlyText(_ early: String, in before: String) -> Int? {
+        if early.isEmpty || before.isEmpty { return nil }
+        if before.hasSuffix(early) { return early.count }
+        // The end must still be ours, exactly.
+        let tail = min(24, early.count, before.count)
+        guard tail >= min(early.count, 12), before.suffix(tail) == early.suffix(tail) else { return nil }
+        // Some apps only show the last part of a long text: then all that is shown is ours.
+        if before.count < early.count { return early.hasSuffix(before) ? early.count : nil }
+        // All of it is shown, but the app changed something inside it (its own quote
+        // marks, say): find where it starts, so that exactly it is replaced.
+        let head = String(early.prefix(min(16, early.count)))
+        guard let start = before.range(of: head, options: .backwards) else { return nil }
+        let length = before.distance(from: start.lowerBound, to: before.endIndex)
+        return abs(length - early.count) <= max(4, early.count / 20) ? length : nil
+    }
+
+    private func replaceEarlyNow(_ early: String, with better: String) {
         lastDictation = Bridge.readLast()
         guard pendingEarly == early else {
+            Bridge.noteOutcome("Live text was typed. The tidied text was NOT put in: something else had been typed since.")
             refreshStatus()
             return
         }
         pendingEarly = nil
         let before = proxy.documentContextBeforeInput ?? ""
-        // Some apps only report the last part of a long text; then all of what is reported must be ours.
-        let whole = before.hasSuffix(early)
-        let tailOnly = !whole && early.hasSuffix(before) && before.count >= min(early.count, 12)
-        // With only the tail to go by, an edit further up cannot be seen. If the text field has
-        // changed since the live text went in, or a key was pressed, the live text is left as it is.
-        let touched = lastKeyAt > earlyAt || textChangedAt.timeIntervalSince(earlyAt) > 0.5
-        guard !before.isEmpty, whole || (tailOnly && !touched) else {
-            if tailOnly && touched { flash("Kept your edit. The tidied text is under Last.", seconds: 5, first: true) }
-            refreshStatus()
+        if before.isEmpty && proxy.hasText && lastKeyAt <= earlyAt {
+            // The app shows the keyboard nothing of its text field, so the keyboard cannot
+            // check that the live text is still there. It does not guess: a tap on Last swaps it in.
+            waitingSwap = (early, better, Date())
+            Bridge.noteOutcome("Live text was typed. The tidied text was NOT put in: the app showed no text before the cursor.")
+            flash("Tap Last to swap in the tidied text.", seconds: 8, first: true)
             return
         }
-        for _ in 0..<early.count { proxy.deleteBackward() }
+        let found = KeyboardViewController.lengthOfEarlyText(early, in: before)
+        // With only the end of the text to go by, an edit further up cannot be seen:
+        // if a key was pressed since the live text went in, it is left as it is.
+        let onlyTheEnd = before.count < early.count
+        let keyPressed = lastKeyAt > earlyAt
+        guard let length = found, !(onlyTheEnd && keyPressed) else {
+            // Never leave the untidied text there without a word: say where the tidied text is.
+            Bridge.noteOutcome("Live text was typed. The tidied text was NOT put in: "
+                + (found != nil ? "a key had been pressed." : before.isEmpty ? "the text field was empty." : "the text before the cursor no longer matched."))
+            flash(found != nil ? "Kept your edit. The tidied text is under Last."
+                               : "The text changed, so the tidied text was not put in. It is under Last.", seconds: 6, first: true)
+            return
+        }
+        Bridge.noteOutcome("Live text was typed, then swapped for the tidied text.")
+        for _ in 0..<length { proxy.deleteBackward() }
         proxy.insertText(better)
         beginWatch(typed: better, before: before.hasSuffix(early) ? String(before.dropLast(early.count)) : "")
         lastInserted = better
