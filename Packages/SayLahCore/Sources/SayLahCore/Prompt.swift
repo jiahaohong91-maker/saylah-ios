@@ -241,6 +241,18 @@ public enum Prompt {
 
     /// For when a speech model on the phone has already turned the speech
     /// into text, and Gemini is given that text instead of the sound.
+    /// `finalOnly`: only the text to type is asked for. The corrected words are worked out
+    /// on the way, as before, but not written out: the caller has the words already.
+    public static func userParts(heardText: String, finalOnly: Bool) -> [Part] {
+        guard finalOnly else { return userParts(heardText: heardText) }
+        return [
+            .text("No recording is attached this time. A speech recogniser on the speaker's phone has already written down what was said; its text is below. It was not trained on Singapore speech, so expect its typical mistakes: names and Singlish words turned into similar-sounding ordinary words, Mandarin written as English sounds or the other way round, and words split or joined wrongly."),
+            .text("Treat the recogniser's text, with only its clear mishearings corrected, as the \"transcript\" of STEP 1: use the speaker's word list, the Singlish list and the sense of the sentence; when you are not sure a word is wrong, keep it; never add words or ideas that are not there. The recogniser's punctuation and capital letters may be missing or wrong. Work that transcript out silently and do not write it. Then write \"final\" from it by the usual rules, including the rules for paragraphs, lists and tightening."),
+            .text("This time return a JSON object with one string field only, \"final\". Leave \"transcript\" out."),
+            .text("Recogniser's text: " + jsonString(cleanLine(heardText, max: 6000)))
+        ]
+    }
+
     public static func userParts(heardText: String) -> [Part] {
         [
             .text("No recording is attached this time. A speech recogniser on the speaker's phone has already written down what was said; its text is below. It was not trained on Singapore speech, so expect its typical mistakes: names and Singlish words turned into similar-sounding ordinary words, Mandarin written as English sounds or the other way round, and words split or joined wrongly."),
@@ -264,6 +276,18 @@ public enum Prompt {
             "final": ["type": "string", "description": "The text to type."]
         ],
         "required": ["transcript", "final"]
+    ]
+
+    static let finalOnlySchema: [String: Any] = [
+        "type": "object",
+        "properties": ["final": ["type": "string", "description": "The text to type."]],
+        "required": ["final"]
+    ]
+
+    static let legacyFinalOnlySchema: [String: Any] = [
+        "type": "OBJECT",
+        "properties": ["final": ["type": "STRING", "description": "The text to type."]],
+        "required": ["final"]
     ]
 
     static let legacyResponseSchema: [String: Any] = [

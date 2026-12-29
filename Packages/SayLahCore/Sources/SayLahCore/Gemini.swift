@@ -97,11 +97,16 @@ public actor GeminiClient {
         var config: [String: Any]
     }
 
-    static func variants(thinking: String) -> [Variant] {
+    /// `finalOnly`: the answer holds the text to type and nothing else. The words are
+    /// already in hand when text is being tidied, and writing them out again takes as
+    /// long as writing the tidied text does.
+    static func variants(thinking: String, finalOnly: Bool = false) -> [Variant] {
         let baseCfg: [String: Any] = ["temperature": 0, "maxOutputTokens": 8192]
         let think: [String: Any]? = (thinking.isEmpty || thinking == "default") ? nil : ["thinkingConfig": ["thinkingLevel": thinking]]
-        let modern: [String: Any] = ["responseFormat": ["text": ["mimeType": "application/json", "schema": Prompt.responseSchema]]]
-        let legacy: [String: Any] = ["responseMimeType": "application/json", "responseSchema": Prompt.legacyResponseSchema]
+        let modern: [String: Any] = ["responseFormat": ["text": ["mimeType": "application/json",
+                                                                 "schema": finalOnly ? Prompt.finalOnlySchema : Prompt.responseSchema]]]
+        let legacy: [String: Any] = ["responseMimeType": "application/json",
+                                     "responseSchema": finalOnly ? Prompt.legacyFinalOnlySchema : Prompt.legacyResponseSchema]
         func merge(_ parts: [String: Any]...) -> [String: Any] {
             var out = baseCfg
             for p in parts { for (k, v) in p { out[k] = v } }
@@ -294,9 +299,9 @@ public actor GeminiClient {
     }
 
     public func generateOnce(apiKey: String, model: String, system: String, parts: [Prompt.Part], thinking: String = "low",
-                             timeout: TimeInterval = 90) async throws -> GeminiResult {
+                             finalOnly: Bool = false, timeout: TimeInterval = 90) async throws -> GeminiResult {
         if apiKey.isEmpty { throw GeminiError(.key, "Add your Gemini API key in Settings first.") }
-        let all = GeminiClient.variants(thinking: thinking)
+        let all = GeminiClient.variants(thinking: thinking, finalOnly: finalOnly)
         var start = 0
         if let known = shapeCache[model], let i = all.firstIndex(where: { $0.id == known }) { start = i }
         var lastShape: GeminiError?
@@ -326,6 +331,7 @@ public actor GeminiClient {
     /// missing or too slow. `within` caps the whole of it: once that long has
     /// passed no further model is started, and each is given only what is left.
     public func generate(apiKey: String, models: [String], system: String, parts: [Prompt.Part], thinking: String = "low",
+                         finalOnly: Bool = false,
                          timeout: TimeInterval = 90, within total: TimeInterval? = nil) async throws -> GeminiResult {
         let began = Date()
         var unique: [String] = []
@@ -343,7 +349,8 @@ public actor GeminiClient {
                 allowed = min(timeout, max(left, 2))
             }
             do {
-                var r = try await generateOnce(apiKey: apiKey, model: m, system: system, parts: parts, thinking: thinking, timeout: allowed)
+                var r = try await generateOnce(apiKey: apiKey, model: m, system: system, parts: parts, thinking: thinking,
+                                               finalOnly: finalOnly, timeout: allowed)
                 r.fallbackFrom = tried
                 r.dailyLimited = limited
                 return r

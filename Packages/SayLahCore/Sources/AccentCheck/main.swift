@@ -33,11 +33,12 @@ struct Tally {
 }
 
 /// Asks Gemini, waiting and trying again when it says to slow down or is busy.
-func ask(_ client: GeminiClient, key: String, models: [String], system: String, parts: [Prompt.Part], thinking: String) async throws -> GeminiResult {
+func ask(_ client: GeminiClient, key: String, models: [String], system: String, parts: [Prompt.Part], thinking: String,
+         finalOnly: Bool = false) async throws -> GeminiResult {
     var attempt = 0
     while true {
         do {
-            return try await client.generate(apiKey: key, models: models, system: system, parts: parts, thinking: thinking)
+            return try await client.generate(apiKey: key, models: models, system: system, parts: parts, thinking: thinking, finalOnly: finalOnly)
         } catch let error as GeminiError {
             attempt += 1
             if error.kind == .quota && !error.daily && attempt < 4 {
@@ -215,6 +216,63 @@ if environment["SAYLAH_SHAPES"] == "1" {
     let tidyModels = named.isEmpty ? ModelPlan.tidyOrder(defaults, limits: ModelLimits()) : named
     let shapeClient = GeminiClient()
     say("Laying out text with \(tidyModels.joined(separator: ", then ")). Gemini is given words, not sound.\n")
+    // How long does tidying take, and what makes it quicker without spoiling it? Each case is
+    // tidied three ways and timed: as the app does it now, with less thinking, and with less
+    // thinking and only the text to type asked for.
+    if environment["SAYLAH_TIDY_TRIALS"] == "1" {
+        struct Way { var name: String; var thinking: String; var finalOnly: Bool }
+        let ways = [Way(name: "now (both fields, low)", thinking: defaults.thinking, finalOnly: false),
+                    Way(name: "both fields, minimal", thinking: "minimal", finalOnly: false),
+                    Way(name: "final only, minimal", thinking: "minimal", finalOnly: true)]
+        var table = "## How long tidying takes, three ways\n\n| Case | " + ways.map { $0.name }.joined(separator: " | ") + " |\n|---|" + ways.map { _ in "---|" }.joined() + "\n"
+        var totals = [Double](repeating: 0, count: ways.count)
+        var passes = [Int](repeating: 0, count: ways.count)
+        var counted = [Int](repeating: 0, count: ways.count)
+        for shape in shapes {
+            var options = Prompt.Options()
+            options.level = shape.level
+            options.style = shape.style
+            options.plainEnglish = shape.plain
+            options.corrections = [Correction(meant: "Devi")]
+            say("\(shape.name)")
+            var row = "| \(shape.name) |"
+            for (i, way) in ways.enumerated() {
+                let began = Date()
+                do {
+                    // One attempt, no retries: a retry would be counted as time.
+                    let r = try await shapeClient.generate(apiKey: apiKey, models: tidyModels, system: Prompt.systemInstruction(options),
+                                                           parts: Prompt.userParts(heardText: shape.said, finalOnly: way.finalOnly),
+                                                           thinking: way.thinking, finalOnly: way.finalOnly)
+                    let took = Date().timeIntervalSince(began)
+                    let ok = shape.check(r.finalText)
+                    totals[i] += took
+                    counted[i] += 1
+                    if ok { passes[i] += 1 }
+                    say("  \(way.name): \(String(format: "%.2f", took)) s, \(ok ? "yes" : "NO"), \(r.model), shape \(r.variant)\(r.fallbackFrom.isEmpty ? "" : ", after " + r.fallbackFrom.joined(separator: ", "))")
+                    for line in r.finalText.components(separatedBy: "\n") { say("    | \(line)") }
+                    row += " \(String(format: "%.2f", took)) s \(ok ? "yes" : "NO") |"
+                } catch {
+                    say("  \(way.name): FAILED after \(String(format: "%.2f", Date().timeIntervalSince(began))) s: \(error.localizedDescription)")
+                    row += " failed |"
+                }
+                try? await Task.sleep(nanoseconds: 4_500_000_000)
+            }
+            table += row + "\n"
+        }
+        table += "| **Average, and how many came out right** |"
+        for i in ways.indices {
+            table += counted[i] == 0 ? " none answered |" : " \(String(format: "%.2f", totals[i] / Double(counted[i]))) s, \(passes[i]) of \(counted[i]) |"
+        }
+        table += "\n"
+        say(table)
+        if let path = environment["GITHUB_STEP_SUMMARY"], let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(Data(table.utf8))
+            handle.closeFile()
+        }
+        exit(counted.reduce(0, +) == 0 ? 1 : 0)
+    }
+
     var summary = "## Lists, paragraphs and long-winded speech, from text\n\n| Case | Wanted | Result | Model |\n|---|---|---|---|\n"
     var good = 0
     var answered = 0

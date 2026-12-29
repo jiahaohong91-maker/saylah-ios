@@ -18,6 +18,11 @@ on:
         description: "Gemini models, in order. Leave empty for the app's own choice for tidying text."
         required: false
         default: ""
+      trials:
+        description: "Time each case tidied three ways instead (three requests a case; about 40 small text requests in all)."
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   layout:
@@ -35,4 +40,5 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SAYLAH_MODEL: ${{ inputs.model }}
           SAYLAH_SHAPES: "1"
+          SAYLAH_TIDY_TRIALS: ${{ inputs.trials && '1' || '0' }}
         run: swift run --package-path Packages/SayLahCore AccentCheck
