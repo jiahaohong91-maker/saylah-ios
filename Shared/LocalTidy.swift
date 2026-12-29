@@ -49,11 +49,11 @@ enum LocalTidy {
     /// The words tidied by the model on this iPhone. Throws when it cannot be used, takes
     /// longer than `seconds`, refuses, or returns something that does not look like the
     /// same message tidied.
-    static func tidy(_ words: String, options: Prompt.Options, seconds: Double) async throws -> String {
+    static func tidy(_ words: String, options: SayLahCore.Prompt.Options, seconds: Double) async throws -> String {
         if let problem = problem { throw Unavailable(reason: problem) }
         guard words.count <= mostCharacters else { throw Unavailable(reason: "The dictation is too long for the model on this iPhone.") }
-        let instructions = Prompt.localInstruction(options)
-        let prompt = Prompt.localPrompt(words)
+        let instructions = SayLahCore.Prompt.localInstruction(options)
+        let prompt = SayLahCore.Prompt.localPrompt(words)
         let answer = try await withThrowingTaskGroup(of: String.self) { group -> String in
             group.addTask { try await ask(instructions: instructions, prompt: prompt) }
             group.addTask {
@@ -64,8 +64,8 @@ enum LocalTidy {
             guard let first = try await group.next() else { throw Unavailable(reason: "The model on this iPhone gave no answer.") }
             return first
         }
-        let tidied = Prompt.localAnswer(answer)
-        guard Prompt.localTidyLooksRight(words: words, tidied: tidied, level: options.level) else {
+        let tidied = SayLahCore.Prompt.localAnswer(answer)
+        guard SayLahCore.Prompt.localTidyLooksRight(words: words, tidied: tidied, level: options.level) else {
             throw Unavailable(reason: "The model on this iPhone returned something other than the message tidied.")
         }
         return tidied
