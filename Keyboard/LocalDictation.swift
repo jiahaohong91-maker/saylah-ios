@@ -424,38 +424,9 @@ final class LocalDictation {
         let s = pack.settings
         // My words from the app, and what the keyboard has learned since the app was last open.
         let corrections = pack.corrections + Kit.learned()
-        let samples = s.useSamples ? Array(Kit.readSamples().prefix(max(0, s.sampleCount))) : []
-        var o = Prompt.Options()
-        o.style = WritingStyle(rawValue: style) ?? s.defaultStyle
-        o.level = s.tidy
-        o.chineseScript = s.chineseScript
-        o.profile = s.profile
-        o.corrections = corrections
-        o.condenseMinWords = s.condenseMinWords
-        o.plainEnglish = s.writesPlainEnglish(in: o.style)
-        let system = Prompt.systemInstruction(o)
-        let length = (Double(audio.count) / (WebAudioCapture.sampleRate * 2) * 10).rounded() / 10
-        let wav = Wav.encode(pcm16: audio)
-        let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(),
-                                     references: samples.map { Prompt.Reference(text: $0.text, base64: $0.base64) })
-        let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase)
-
         func spaced(_ text: String) -> String {
             (s.trailingSpace && !text.hasSuffix("\n") && !text.hasSuffix(" ")) ? text + " " : text
         }
-        /// Kept even if the keyboard has gone away, so the words are never lost:
-        /// the app adds it to History, and it is copied if that setting is on.
-        /// The sound of a short dictation goes along too, so correcting it in the app can teach SayLah.
-        func keep(transcript: String, finalText: String, model: String, truncated: Bool) -> String {
-            Kit.post(HistoryEntry(style: o.style, level: s.tidy, transcript: transcript, finalText: finalText, durationSec: length,
-                                  model: model, samplesUsed: samples.count, truncated: truncated, source: "keyboard"),
-                     wav: s.learnFromFixes && length <= 30 ? wav : nil)
-            if s.copyToClipboard { UIPasteboard.general.string = finalText }
-            let out = spaced(finalText)
-            Bridge.writeLast(text: out, exact: transcript)
-            return out
-        }
-
         let limits = Kit.limits()
         let began = Date()
         func typeEarly(_ text: String, tidy: Bool, outcome: String?) {
@@ -479,6 +450,40 @@ final class LocalDictation {
         let shownAtStop = live == nil ? "" : TextRules.applyAlways(liveText, corrections: corrections).trimmingCharacters(in: .whitespacesAndNewlines)
         if s.typeLiveFirst, !shownAtStop.isEmpty {
             typeEarly(spaced(shownAtStop), tidy: false, outcome: nil)
+        }
+
+        // The recording is heard again only when asked for: otherwise the write-up is a tidy of
+        // the live text's words, and the recording goes only if there turn out to be none.
+        let wordsFirst = live != nil && !s.rehear
+        // Voice samples travel with a recording. They are a large file to read: it is left
+        // alone when the words are already in hand.
+        let samples = s.useSamples && !(wordsFirst && !shownAtStop.isEmpty) ? Array(Kit.readSamples().prefix(max(0, s.sampleCount))) : []
+        var o = Prompt.Options()
+        o.style = WritingStyle(rawValue: style) ?? s.defaultStyle
+        o.level = s.tidy
+        o.chineseScript = s.chineseScript
+        o.profile = s.profile
+        o.corrections = corrections
+        o.condenseMinWords = s.condenseMinWords
+        o.plainEnglish = s.writesPlainEnglish(in: o.style)
+        let system = Prompt.systemInstruction(o)
+        let length = (Double(audio.count) / (WebAudioCapture.sampleRate * 2) * 10).rounded() / 10
+        let wav = Wav.encode(pcm16: audio)
+        let parts = Prompt.userParts(audioBase64: wav.base64EncodedString(),
+                                     references: samples.map { Prompt.Reference(text: $0.text, base64: $0.base64) })
+        let gemini = client ?? GeminiClient(transport: URLSessionTransport(), base: s.apiBase)
+
+        /// Kept even if the keyboard has gone away, so the words are never lost:
+        /// the app adds it to History, and it is copied if that setting is on.
+        /// The sound of a short dictation goes along too, so correcting it in the app can teach SayLah.
+        func keep(transcript: String, finalText: String, model: String, truncated: Bool) -> String {
+            Kit.post(HistoryEntry(style: o.style, level: s.tidy, transcript: transcript, finalText: finalText, durationSec: length,
+                                  model: model, samplesUsed: samples.count, truncated: truncated, source: "keyboard"),
+                     wav: s.learnFromFixes && length <= 30 ? wav : nil)
+            if s.copyToClipboard { UIPasteboard.general.string = finalText }
+            let out = spaced(finalText)
+            Bridge.writeLast(text: out, exact: transcript)
+            return out
         }
 
         // Google settles the last words a fraction of a second after speech ends.
@@ -517,9 +522,6 @@ final class LocalDictation {
         // seconds after the stop, a quick tidy of the live text is typed and the better text takes
         // its place when it comes; and when Gemini does not answer at all, the live text goes in
         // as heard rather than leave the keyboard on "Writing…".
-        // The recording is heard again only when asked for: otherwise the write-up is itself a
-        // tidy of the live text's words.
-        let wordsFirst = live != nil && !s.rehear
         if quickFirst, live != nil, !s.typeLiveFirst {
             let quickAfter = LocalDictation.quickSeconds, rawAfter = LocalDictation.slowSeconds
             // The write-up below is itself a tidy of the live text when the best models are used up,
