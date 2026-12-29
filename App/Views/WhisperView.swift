@@ -53,7 +53,7 @@ struct WhisperView: View {
             } header: {
                 Text("When it listens")
             } footer: {
-                Text("Whisper only does the listening. Its words still go to Gemini as text to be tidied into lists and paragraphs; with no signal you get the words as heard. Live text while you speak still comes from Gemini.")
+                Text("Whisper only does the listening. Its words still go to Gemini as text to be tidied into lists and paragraphs; with no signal you get the words as heard.\n\nWith “For every dictation”, a recording is never sent to Gemini: if Whisper cannot make out the words, you are told and nothing is sent. With the middle choice, Gemini may still hear a recording that Whisper could not.\n\nLive text is separate: while it is on, the sound goes to Gemini as you speak.")
             }
 
             if model.whisperDownloaded {
@@ -85,7 +85,7 @@ struct WhisperView: View {
                 } header: {
                     Text("In the keyboard")
                 } footer: {
-                    Text("A keyboard is allowed far less memory than an app, and iOS closes one that uses too much. Tap the button, switch to any app, bring up the SayLah keyboard and wait about half a minute. If the keyboard vanishes, that was iOS closing it: bring it back once more, then return here for the result. If it cannot run there, the keyboard uses the live text or Gemini instead.")
+                    Text("A keyboard is allowed far less memory than an app, and iOS closes one that uses too much. Tap the button, switch to any app, bring up the SayLah keyboard and wait about half a minute. If the keyboard vanishes, that was iOS closing it: bring it back once more, then return here for the result. The keyboard only uses Whisper once this trial has passed. Until then, or if it cannot run there, the keyboard uses the live text or Gemini instead, or hands the dictation to the app when Whisper is set to hear every dictation.")
                 }
             }
         }

@@ -38,7 +38,10 @@ struct SettingsView: View {
                 } header: {
                     Text("Gemini")
                 } footer: {
-                    Text(model.hasKey ? "Your key is stored in this iPhone's Keychain." : "Each person uses their own free key.")
+                    Text(model.hasKey ? (model.settings.keyboardMic
+                                         ? "Your key is stored in this iPhone's Keychain. The keyboard keeps a copy, in storage only SayLah and its keyboard can open, while “Record inside the keyboard” is on."
+                                         : "Your key is stored in this iPhone's Keychain.")
+                                      : "Each person uses their own free key.")
                 }
 
                 Section {

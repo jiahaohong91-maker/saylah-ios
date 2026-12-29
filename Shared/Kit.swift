@@ -94,6 +94,26 @@ enum Kit {
         let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         if let wav = wav { try? wav.write(to: dir.appendingPathComponent("\(entry.id).wav"), options: options) }
         try? data.write(to: dir.appendingPathComponent("\(entry.id).json"), options: options)
+        trimInbox(dir)
+    }
+
+    /// The app keeps the sound of the 20 most recent short dictations. Until it
+    /// next opens, the keyboard holds no more than that either, and no more than 200 texts.
+    static let soundsKept = 20
+    private static func trimInbox(_ dir: URL) {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        func newestFirst(_ ext: String) -> [URL] {
+            files.filter { $0.pathExtension == ext }.sorted {
+                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return a > b
+            }
+        }
+        for old in newestFirst("wav").dropFirst(soundsKept) { try? FileManager.default.removeItem(at: old) }
+        for old in newestFirst("json").dropFirst(200) {
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.removeItem(at: old.deletingPathExtension().appendingPathExtension("wav"))
+        }
     }
 
     /// Returns what the keyboard left, oldest first, and empties the inbox.

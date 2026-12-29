@@ -80,7 +80,7 @@ struct OnboardingView: View {
         Group {
             Text("Add your Gemini key")
                 .font(.title.bold())
-            Text("Each person uses their own key. It is free from Google AI Studio and is stored only in this iPhone's Keychain.")
+            Text("Each person uses their own key. It is free from Google AI Studio and is stored in this iPhone's Keychain. While “Record inside the keyboard” is on, the keyboard needs a copy, kept in storage that only SayLah and its keyboard can open.")
             if let url = URL(string: AppLinks.getKey) {
                 Link("Get a free key from Google AI Studio", destination: url)
             }
@@ -90,14 +90,19 @@ struct OnboardingView: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("onboarding-key")
             Button {
-                model.saveKey(key)
-                step = 3
+                // Only move on once the key is really stored.
+                if model.saveKey(key) { step = 3 }
             } label: {
                 Text("Save key").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if !model.keyProblem.isEmpty {
+                Text(model.keyProblem)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
             Button("I'll add it later") { step = 3 }
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("onboarding-skip-key")

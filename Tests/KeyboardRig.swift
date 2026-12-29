@@ -82,6 +82,7 @@ final class KeyboardRig {
         KeyboardViewController.forgetHeld()
         KeyboardViewController.forgetPaused()
         KeyboardViewController.pausedFile = folder.appendingPathComponent("paused.pcm")
+        KeyboardViewController.placeNow = nil
         keyboard.defaults = UserDefaults(suiteName: suite) ?? UserDefaults.standard
         keyboard.proxyOverride = field
         keyboard.fullAccessOverride = true

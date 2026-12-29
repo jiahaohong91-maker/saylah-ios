@@ -193,77 +193,89 @@ def main():
         stop(f"Apple would not create a distribution certificate. If your account already has the maximum number, "
              f"revoke one at developer.apple.com > Certificates. Apple said: {e}")
     cert_id = made["data"]["id"]
-    cert_path = os.path.join(out_dir, "cert.cer")
-    with open(cert_path, "wb") as f:
-        f.write(base64.b64decode(made["data"]["attributes"]["certificateContent"]))
-    # The certificate carries the account holder's name. This log is public, so
-    # the name is never printed, and it is masked in case a later step echoes it.
-    holder = (made["data"]["attributes"].get("name") or "").strip()
-    for secret in {holder, holder.split(":", 1)[-1].strip()}:
-        if len(secret) > 3:
-            print(f"::add-mask::{secret}")
-    print("distribution certificate created")
+    # Earlier runs' certificates are found through their profiles. If this run stops
+    # before its profiles exist, nothing would ever find its certificate again, so
+    # it is removed here instead of being left to count against Apple's limit.
+    try:
+        cert_path = os.path.join(out_dir, "cert.cer")
+        with open(cert_path, "wb") as f:
+            f.write(base64.b64decode(made["data"]["attributes"]["certificateContent"]))
+        # The certificate carries the account holder's name. This log is public, so
+        # the name is never printed, and it is masked in case a later step echoes it.
+        holder = (made["data"]["attributes"].get("name") or "").strip()
+        for secret in {holder, holder.split(":", 1)[-1].strip()}:
+            if len(secret) > 3:
+                print(f"::add-mask::{secret}")
+        print("distribution certificate created")
 
-    # 4. A temporary keychain holding the certificate and its key.
-    keychain = os.path.join(out_dir, "signing.keychain-db")
-    pem_path = os.path.join(out_dir, "cert.pem")
-    p12_path = os.path.join(out_dir, "cert.p12")
-    run("/usr/bin/openssl", "x509", "-inform", "DER", "-in", cert_path, "-out", pem_path)
-    run("/usr/bin/openssl", "pkcs12", "-export", "-inkey", key_path, "-in", pem_path, "-out", p12_path,
-        "-passout", "pass:" + keychain_password)
-    run("security", "create-keychain", "-p", keychain_password, keychain)
-    run("security", "set-keychain-settings", "-lut", "21600", keychain)
-    run("security", "unlock-keychain", "-p", keychain_password, keychain)
-    run("security", "import", p12_path, "-P", keychain_password, "-A", "-t", "cert", "-f", "pkcs12", "-k", keychain)
-    run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-k", keychain_password, keychain)
-    existing = run("security", "list-keychains", "-d", "user").stdout.replace('"', "").split()
-    run("security", "list-keychains", "-d", "user", "-s", keychain, *existing)
-    identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain).stdout
-    if "Apple Distribution" not in identities:
-        stop("The new certificate could not be used for signing on this machine:\n" + identities)
-    for leftover in (key_path, p12_path, csr_path):
-        os.remove(leftover)
+        # 4. A temporary keychain holding the certificate and its key.
+        keychain = os.path.join(out_dir, "signing.keychain-db")
+        pem_path = os.path.join(out_dir, "cert.pem")
+        p12_path = os.path.join(out_dir, "cert.p12")
+        run("/usr/bin/openssl", "x509", "-inform", "DER", "-in", cert_path, "-out", pem_path)
+        run("/usr/bin/openssl", "pkcs12", "-export", "-inkey", key_path, "-in", pem_path, "-out", p12_path,
+            "-passout", "pass:" + keychain_password)
+        run("security", "create-keychain", "-p", keychain_password, keychain)
+        run("security", "set-keychain-settings", "-lut", "21600", keychain)
+        run("security", "unlock-keychain", "-p", keychain_password, keychain)
+        run("security", "import", p12_path, "-P", keychain_password, "-A", "-t", "cert", "-f", "pkcs12", "-k", keychain)
+        run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-k", keychain_password, keychain)
+        existing = run("security", "list-keychains", "-d", "user").stdout.replace('"', "").split()
+        run("security", "list-keychains", "-d", "user", "-s", keychain, *existing)
+        identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain).stdout
+        if "Apple Distribution" not in identities:
+            stop("The new certificate could not be used for signing on this machine:\n" + identities)
+        for leftover in (key_path, p12_path, csr_path):
+            os.remove(leftover)
 
-    # 5. App Store provisioning profiles for the app and the keyboard.
-    # The shared folder is normally "group." + the bundle ID. Apple keeps the
-    # capital letters it was registered with, so take the spelling from the
-    # profiles themselves.
-    expected_group = "group." + bundle
-    group = None
-    names = {}
-    homes = [os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles"),
-             os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Profiles")]
-    for role, identifier in wanted.items():
-        name = f"{MARK}{role} {run_label}"
-        made = asc.call("POST", "/profiles", {"data": {"type": "profiles", "attributes": {
-            "name": name, "profileType": "IOS_APP_STORE"}, "relationships": {
-            "bundleId": {"data": {"type": "bundleIds", "id": found[role]}},
-            "certificates": {"data": [{"type": "certificates", "id": cert_id}]}}}})
-        content = base64.b64decode(made["data"]["attributes"]["profileContent"])
-        uuid = made["data"]["attributes"]["uuid"]
-        for home in homes:
-            os.makedirs(home, exist_ok=True)
-            with open(os.path.join(home, uuid + ".mobileprovision"), "wb") as f:
+        # 5. App Store provisioning profiles for the app and the keyboard.
+        # The shared folder is normally "group." + the bundle ID. Apple keeps the
+        # capital letters it was registered with, so take the spelling from the
+        # profiles themselves.
+        expected_group = "group." + bundle
+        group = None
+        names = {}
+        homes = [os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles"),
+                 os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Profiles")]
+        for role, identifier in wanted.items():
+            name = f"{MARK}{role} {run_label}"
+            made = asc.call("POST", "/profiles", {"data": {"type": "profiles", "attributes": {
+                "name": name, "profileType": "IOS_APP_STORE"}, "relationships": {
+                "bundleId": {"data": {"type": "bundleIds", "id": found[role]}},
+                "certificates": {"data": [{"type": "certificates", "id": cert_id}]}}}})
+            content = base64.b64decode(made["data"]["attributes"]["profileContent"])
+            uuid = made["data"]["attributes"]["uuid"]
+            for home in homes:
+                os.makedirs(home, exist_ok=True)
+                with open(os.path.join(home, uuid + ".mobileprovision"), "wb") as f:
+                    f.write(content)
+            local = os.path.join(out_dir, role + ".mobileprovision")
+            with open(local, "wb") as f:
                 f.write(content)
-        local = os.path.join(out_dir, role + ".mobileprovision")
-        with open(local, "wb") as f:
-            f.write(content)
-        decoded = plistlib.loads(subprocess.run(["security", "cms", "-D", "-i", local], check=True, capture_output=True).stdout)
-        groups = decoded.get("Entitlements", {}).get("com.apple.security.application-groups", [])
-        match = [g for g in groups if g.lower() == expected_group.lower()]
-        if not match and len(groups) == 1:
-            match = groups  # one group, named differently: use it if both targets share it
-        if not match:
-            stop(f"The identifier {identifier} is not set up to use a shared folder ({len(groups)} App Groups are attached to it). "
-                 f"At developer.apple.com > Identifiers, open {identifier}, tick App Groups, press Configure and choose "
-                 f"{expected_group}. Then run this again. (README step 3)")
-        if group is None:
-            group = match[0]
-        elif match[0] != group:
-            stop("The app and the keyboard are attached to different App Groups, so they could not share anything. "
-                 "At developer.apple.com > Identifiers, attach the same App Group to both identifiers. (README step 3)")
-        names[role] = name
-        print(f"profile created for {identifier}: {name}")
+            decoded = plistlib.loads(subprocess.run(["security", "cms", "-D", "-i", local], check=True, capture_output=True).stdout)
+            groups = decoded.get("Entitlements", {}).get("com.apple.security.application-groups", [])
+            match = [g for g in groups if g.lower() == expected_group.lower()]
+            if not match and len(groups) == 1:
+                match = groups  # one group, named differently: use it if both targets share it
+            if not match:
+                stop(f"The identifier {identifier} is not set up to use a shared folder ({len(groups)} App Groups are attached to it). "
+                     f"At developer.apple.com > Identifiers, open {identifier}, tick App Groups, press Configure and choose "
+                     f"{expected_group}. Then run this again. (README step 3)")
+            if group is None:
+                group = match[0]
+            elif match[0] != group:
+                stop("The app and the keyboard are attached to different App Groups, so they could not share anything. "
+                     "At developer.apple.com > Identifiers, attach the same App Group to both identifiers. (README step 3)")
+            names[role] = name
+            print(f"profile created for {identifier}: {name}")
+
+    except BaseException:
+        try:
+            asc.call("DELETE", f"/certificates/{cert_id}", ok_missing=True)
+            print("the certificate this run made was removed again")
+        except Exception:
+            pass
+        raise
 
     env_file = os.environ.get("GITHUB_ENV")
     if env_file:

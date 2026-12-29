@@ -115,6 +115,8 @@ final class AppModel: ObservableObject {
         c.localMic = settings.keyboardMic
         c.holdToTalk = settings.holdToTalk
         c.learnFixes = settings.learnFromFixes
+        c.soundStaysHere = settings.onDevice == .always && OnDevice.isDownloaded
+        c.wipedAt = UserDefaults.standard.double(forKey: "wipedAt")
         Bridge.writeConfig(c)
         syncKit()
         Signal.post(Bridge.signal(Bridge.changedSignal))
@@ -187,7 +189,9 @@ final class AppModel: ObservableObject {
 
     // MARK: key and models
 
-    func saveKey(_ key: String) {
+    /// Returns false when the key could not be stored.
+    @discardableResult
+    func saveKey(_ key: String) -> Bool {
         if Keychain.saveKey(key) {
             hasKey = !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             keyProblem = ""
@@ -195,8 +199,10 @@ final class AppModel: ObservableObject {
             syncKeyboardConfig()
             dictation.clearError()
             say(hasKey ? "Key saved" : "Key removed")
+            return true
         } else {
             keyProblem = "The key could not be saved to this iPhone's Keychain. Restart the iPhone and try again."
+            return false
         }
     }
 
@@ -646,6 +652,8 @@ final class AppModel: ObservableObject {
         keyProblem = ""
         modelsProblem = ""
         models = []
+        // The keyboard keeps a few small lists of its own; this tells it to empty them when it next loads.
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "wipedAt")
         syncKeyboardConfig()
     }
 }

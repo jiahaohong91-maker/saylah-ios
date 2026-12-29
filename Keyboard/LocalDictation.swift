@@ -78,6 +78,18 @@ final class LocalDictation {
     /// The live text of the part recorded before a pause.
     private var shownBefore = ""
     private var settledBefore: Task<String, Never>?
+    /// The paused recording being carried on, until the microphone is running again.
+    private var carriedIn: Carried?
+
+    /// A recording that would be lost if iOS ended the keyboard now (it is being
+    /// written up, or waits to be): the keyboard keeps a copy on disk. Nil when the danger has passed.
+    var onAudioAtRisk: ((Data?) -> Void)?
+    /// The dictation whose sound is on disk.
+    private var savedJob = 0
+    /// Write-ups under way in this process, whichever keyboard started them.
+    private(set) static var writeUpsUnderWay = 0
+    /// How long one Gemini model is given to answer before the next is tried.
+    static let answerSeconds = 40.0
 
     private static func joined(_ a: String, _ b: String) -> String {
         [a, b].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " ")
@@ -118,6 +130,7 @@ final class LocalDictation {
         keyboardGone = false
         shownBefore = carrying?.shown ?? ""
         settledBefore = carrying?.settled
+        carriedIn = carrying
         startLiveText()
         if liveActive, !shownBefore.isEmpty {
             liveText = shownBefore
@@ -131,7 +144,7 @@ final class LocalDictation {
         startTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, self.job == current, self.phase == .starting else { return }
-                self.giveUp("The microphone did not start here.", micUnavailable: true)
+                self.startFailed("The microphone did not start here.")
             }
         }
     }
@@ -154,11 +167,43 @@ final class LocalDictation {
         }
     }
 
+    /// The microphone would not start. A recording that was being carried on
+    /// is not lost with it: the part already made is written up.
+    private func startFailed(_ message: String) {
+        guard let carried = carriedIn else {
+            giveUp(message, micUnavailable: true)
+            return
+        }
+        carriedIn = nil
+        startTimer?.invalidate()
+        source.stop()
+        endLiveText()
+        pcm = Data()
+        phase = .idle
+        writeUp(carried, typedLater: false)
+        cutShort = job
+    }
+
+    private func risk(_ audio: Data, job current: Int) {
+        savedJob = current
+        onAudioAtRisk?(audio)
+    }
+
+    /// Stops waiting for a write-up that is taking too long. If it does
+    /// finish, the text is kept under Last and in History, but not typed.
+    func stopWaiting() {
+        guard phase == .writing else { return }
+        job += 1
+        endLiveText()
+        phase = .idle
+    }
+
     private func writeUpWhatWasHeard() {
         phase = .writing
         let current = job
         let audio = pcm
         pcm = Data()
+        risk(audio, job: current)
         let live = caption
         caption = nil
         let before = settledBefore
@@ -168,6 +213,19 @@ final class LocalDictation {
     /// Stops listening but keeps the recording, to be carried on or written up
     /// later. Nil when there is nothing worth keeping yet.
     func pause() -> Carried? {
+        if phase == .starting, let carried = carriedIn {
+            // Paused again before the microphone was back: what was carried is handed back untouched.
+            job += 1
+            startTimer?.invalidate()
+            source.stop()
+            pcm = Data()
+            endLiveText()
+            shownBefore = ""
+            settledBefore = nil
+            carriedIn = nil
+            phase = .idle
+            return carried
+        }
         guard phase == .listening else {
             cancel()
             return nil
@@ -213,6 +271,7 @@ final class LocalDictation {
         settledBefore = nil
         phase = .writing
         let current = job
+        risk(carried.pcm, job: current)
         Task { await self.transcribe(carried.pcm, live: nil, before: carried.settled, job: current) }
     }
 
@@ -225,8 +284,11 @@ final class LocalDictation {
         endLiveText()
         shownBefore = ""
         settledBefore = nil
+        carriedIn = nil
         phase = .idle
         source.stop()
+        // Cancelled means thrown away, the copy on disk included.
+        onAudioAtRisk?(nil)
     }
 
     // MARK: live text
@@ -281,6 +343,8 @@ final class LocalDictation {
     private func sourceStarted() {
         guard phase == .starting else { return }
         startTimer?.invalidate()
+        // The microphone is running again: the carried part is now part of this recording.
+        carriedIn = nil
         // A recording that is carried on keeps counting from where it paused.
         startedAt = Date().addingTimeInterval(-seconds)
         level = 0
@@ -308,8 +372,8 @@ final class LocalDictation {
         switch phase {
         case .starting:
             let denied = reason.contains("NotAllowed") || reason.contains("denied")
-            giveUp(denied ? "SayLah may not use the microphone yet. Open the SayLah app once to allow it."
-                          : "The microphone did not start here.", micUnavailable: true)
+            startFailed(denied ? "SayLah may not use the microphone yet. Open the SayLah app once to allow it."
+                               : "The microphone did not start here.")
         case .listening:
             startTimer?.invalidate()
             if seconds < 0.4 {
@@ -329,6 +393,12 @@ final class LocalDictation {
 
     /// `before`: the settled live text of the part recorded before a pause, if there was one.
     private func transcribe(_ audio: Data, live: LiveCaption?, before: Task<String, Never>?, job current: Int) async {
+        LocalDictation.writeUpsUnderWay += 1
+        defer {
+            LocalDictation.writeUpsUnderWay -= 1
+            // Written up, or beyond help: the copy on disk has done its job.
+            if savedJob == current { onAudioAtRisk?(nil) }
+        }
         guard let pack = Kit.read(), !pack.key.isEmpty else {
             live?.cancel()
             finishWithProblem("Open the SayLah app once so the keyboard can use your Gemini key.", job: current)
@@ -402,7 +472,9 @@ final class LocalDictation {
         do {
             // Who listens (Gemini, Whisper here, or the live text) is decided in WriteUp.
             let r = try await WriteUp.run(client: gemini, apiKey: pack.key, settings: s, limits: Kit.limits(), system: system, audioParts: parts,
-                                          onDevice: whisper, liveText: { await heardTask.value })
+                                          onDevice: whisper, liveText: { await heardTask.value },
+                                          soundStaysHere: s.onDevice == .always && OnDevice.isDownloaded,
+                                          timeout: LocalDictation.answerSeconds)
             Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
             let finalText = TextRules.applyAlways(r.finalText, corrections: corrections)
@@ -444,8 +516,10 @@ final class LocalDictation {
         } catch {
             if let problem = error as? GeminiError { Kit.noteDailyLimits(problem.dailyLimited) }
             if early?.job == current {
-                // The live text is already typed; nothing better could be made.
+                // The live text is already typed; nothing better could be made. It is kept as it is.
                 let stillHere = current == job
+                let words = (early?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !words.isEmpty { _ = keep(transcript: words, finalText: words, model: LiveText.model, truncated: false) }
                 settle(job: current)
                 if stillHere { onNote?("Kept the live text. \(error.localizedDescription)") }
                 return

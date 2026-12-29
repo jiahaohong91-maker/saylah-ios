@@ -60,6 +60,9 @@ public enum WriteUp {
         ["zh", "yue"].contains(detected.lowercased()) ? "zh" : "en"
     }
 
+    public static let whisperNotHere = "Whisper is set to listen to every dictation, but it cannot run here, so the recording was not sent anywhere. Dictate in the SayLah app, or change this under Settings > Whisper on this iPhone."
+    public static let whisperHeardNothing = "Whisper could not make out any words, and with Whisper set to listen to every dictation the recording is not sent to Gemini. Try again."
+
     private static func words(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -69,10 +72,13 @@ public enum WriteUp {
     ///   - audioParts: the request that sends the recording itself.
     ///   - onDevice: runs Whisper on the recording; nil where it cannot be used.
     ///   - liveText: the text settled by the streaming model for this recording; nil if there was none.
+    ///   - soundStaysHere: Whisper is set to listen to every dictation, so the recording itself
+    ///     must never be sent to Gemini, whatever goes wrong. Only words may go, to be tidied.
     public static func run(client: GeminiClient, apiKey: String, settings: AppSettings, limits: ModelLimits,
                            system: String, audioParts: [Prompt.Part],
                            onDevice: (@Sendable () async throws -> String)? = nil,
                            liveText: (@Sendable () async -> String)? = nil,
+                           soundStaysHere: Bool = false,
                            timeout: TimeInterval = 90, now: Date = Date()) async throws -> Outcome {
         var limited: [String] = []
         func note(_ models: [String]) {
@@ -82,8 +88,10 @@ public enum WriteUp {
         /// Gemini is given the words, not the sound, and returns them tidied.
         func tidy(_ heard: String, by listener: Listener, named name: String) async -> Outcome {
             do {
+                // Words alone are quick to tidy: a model that has not answered by then will not.
                 let r = try await client.generate(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
-                                                  system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking)
+                                                  system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
+                                                  timeout: min(timeout, 45))
                 note(r.dailyLimited)
                 // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
                 let final = words(r.finalText).isEmpty ? heard : r.finalText
@@ -111,6 +119,16 @@ public enum WriteUp {
             if let heard = try? await onDevice(), !words(heard).isEmpty {
                 return await tidy(words(heard), by: .onDevice, named: onDeviceName)
             }
+        }
+
+        // The recording is not to leave the phone. What the streaming model heard, if live
+        // text was on, is already words; failing that, say so rather than send the sound.
+        if soundStaysHere {
+            if let liveText = liveText {
+                let heard = words(await liveText())
+                if !heard.isEmpty { return await tidy(heard, by: .liveText, named: LiveText.model) }
+            }
+            throw GeminiError(.empty, onDevice == nil ? WriteUp.whisperNotHere : WriteUp.whisperHeardNothing)
         }
 
         // 2. The best models are used up: the streaming model already heard this, and it hears about as well.

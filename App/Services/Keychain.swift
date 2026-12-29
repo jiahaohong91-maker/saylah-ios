@@ -29,11 +29,21 @@ enum Keychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(base as CFDictionary)
-        if trimmed.isEmpty { return true }
+        if trimmed.isEmpty {
+            let gone = SecItemDelete(base as CFDictionary)
+            return gone == errSecSuccess || gone == errSecItemNotFound
+        }
+        // A key already stored is changed in place, never deleted first: if the
+        // new one cannot be written, the old one is still there.
+        let change: [String: Any] = [
+            kSecValueData as String: Data(trimmed.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updated = SecItemUpdate(base as CFDictionary, change as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
         var add = base
-        add[kSecValueData as String] = Data(trimmed.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        add.merge(change) { _, new in new }
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 }

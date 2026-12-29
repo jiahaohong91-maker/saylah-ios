@@ -89,11 +89,13 @@ enum OnDevice {
     enum Problem: LocalizedError {
         case notDownloaded
         case noModel
+        case tooLittleMemory(Int)
 
         var errorDescription: String? {
             switch self {
             case .notDownloaded: return "Whisper has not been downloaded yet."
             case .noModel: return "Whisper is not available here."
+            case .tooLittleMemory(let mb): return "iOS allows the keyboard only about \(mb) MB of memory, too little for Whisper. The app can still use it."
             }
         }
     }
@@ -252,10 +254,15 @@ enum OnDevice {
 
     private static var busyHere = false
 
-    /// Whisper may be used inside the keyboard: downloaded, and not known to get the keyboard closed.
+    /// Whisper may be used inside the keyboard: downloaded, and shown to run there
+    /// ("Try it in the keyboard" in the app). An untried model is never loaded during
+    /// a dictation, because iOS closing the keyboard would take the dictation with it.
     static var usableInKeyboard: Bool {
-        makeModel != nil && isDownloaded && read().keyboardUse != .failed
+        makeModel != nil && isDownloaded && read().keyboardUse == .works
     }
+
+    /// Below this much memory left, loading Whisper is not attempted at all.
+    static let keyboardNeedsMB = 300
 
     /// Call when the keyboard starts. A busy mark left by an earlier run means
     /// iOS closed the keyboard while Whisper was in use.
@@ -295,11 +302,22 @@ enum OnDevice {
         guard let model = model() else { throw Problem.noModel }
         var state = read()
         guard state.keyboardUse != .failed else { throw Problem.noModel }
+        var reading = state.keyboard
+        reading.freeBeforeMB = freeMB()
+        #if !targetEnvironment(simulator)
+        // iOS gives a keyboard a fraction of an app's memory. Find out before loading, not by being closed.
+        if reading.freeBeforeMB < keyboardNeedsMB {
+            state.keyboardUse = .failed
+            state.keyboardBusy = false
+            state.keyboardProblem = Problem.tooLittleMemory(reading.freeBeforeMB).localizedDescription
+            state.keyboard = reading
+            write(state)
+            throw Problem.tooLittleMemory(reading.freeBeforeMB)
+        }
+        #endif
         state.keyboardBusy = true
         write(state)
         busyHere = true
-        var reading = state.keyboard
-        reading.freeBeforeMB = freeMB()
         do {
             let loaded = try await model.load()
             if loaded > 0 { reading.loadSeconds = rounded(loaded) }

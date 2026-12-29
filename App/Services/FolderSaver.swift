@@ -60,7 +60,7 @@ enum FolderSaver {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " -_"))
         let title = String(firstLine.unicodeScalars.filter { allowed.contains($0) }.map(String.init).joined()
             .trimmingCharacters(in: .whitespaces).prefix(50))
-        let name = "\(stamp.string(from: entry.ts)) \(title.isEmpty ? "Voice note" : title).txt"
+        let stem = "\(stamp.string(from: entry.ts)) \(title.isEmpty ? "Voice note" : title)"
         guard let data = (entry.finalText + "\n").data(using: .utf8) else { return "Could not prepare the note to save." }
 
         var failure: String?
@@ -68,7 +68,14 @@ enum FolderSaver {
         NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &coordError) { target in
             do {
                 try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-                try data.write(to: target.appendingPathComponent(name), options: [.atomic])
+                // A second note in the same minute with the same first line gets a number, not the first one's place.
+                var file = target.appendingPathComponent(stem + ".txt")
+                var copy = 2
+                while FileManager.default.fileExists(atPath: file.path), copy < 100 {
+                    file = target.appendingPathComponent("\(stem) \(copy).txt")
+                    copy += 1
+                }
+                try data.write(to: file, options: [.atomic])
             } catch {
                 failure = "Could not save the note to \(base.lastPathComponent): \(error.localizedDescription)"
             }

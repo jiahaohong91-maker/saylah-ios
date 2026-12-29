@@ -129,7 +129,7 @@ final class KeyboardClosedTests: XCTestCase {
         await waitUntil("listening carries on") { mic.isCapturing }
         XCTAssertTrue(rig.status.hasPrefix("Listening"), rig.status)
         XCTAssertNil(KeyboardViewController.paused)
-        XCTAssertFalse(pausedFileExists)
+        XCTAssertTrue(pausedFileExists, "the copy on disk stays until the whole recording is written up")
         await pause(0.8)
 
         // 3. Stop: both parts are sent as one recording and typed as one piece.
@@ -138,6 +138,7 @@ final class KeyboardClosedTests: XCTestCase {
         await waitUntil("the words are typed") { rig.field.text != "Hi. " }
         XCTAssertEqual(rig.field.text, "Hi. " + typed)
         XCTAssertEqual(rig.status, "Typed")
+        XCTAssertFalse(pausedFileExists, "written up, so the copy is gone")
         await pause(0.8)
         XCTAssertEqual(rig.field.text, "Hi. " + typed, "typed once only")
         app.importKeyboardDictations()
@@ -206,8 +207,8 @@ final class KeyboardClosedTests: XCTestCase {
         rig.show()
         await waitUntil("what was said is being written up") { rig.status == "Writing…" }
         XCTAssertFalse(mic.isCapturing, "after a minute, the microphone does not come back on by itself")
-        XCTAssertFalse(pausedFileExists)
         await waitUntil("the words are typed") { rig.field.text != "Hi. " }
+        XCTAssertFalse(pausedFileExists)
         XCTAssertEqual(rig.field.text, "Hi. " + typed)
         XCTAssertEqual(rig.status, "Typed what you said before the keyboard closed.")
         XCTAssertFalse(rig.keyboard.undoButton.isHidden, "Undo is offered, as after any dictation")
@@ -305,6 +306,8 @@ final class KeyboardClosedTests: XCTestCase {
         await pause(0.8)
         rig.hide()
         XCTAssertTrue(pausedFileExists)
+        // No write-up from an earlier test is still running in this process.
+        await waitUntil("nothing else is being written up") { LocalDictation.writeUpsUnderWay == 0 }
         KeyboardViewController.paused = nil
         rig.show()
         await waitUntil("the keyboard says where the words are") { rig.status.hasSuffix("is under Last.") }

@@ -37,7 +37,10 @@ that belongs to you. Everything else stays on your iPhone.
   holds no letters or words, stays on your iPhone and is never sent anywhere.
 
 You can delete all of it at any time in Settings > Delete all my data, or by
-deleting the app.
+deleting the app. "Delete all my data" also empties the keyboard's own small
+lists described below, the next time the keyboard opens with Full Access on;
+with Full Access off the keyboard cannot be told, and deleting the app
+removes them.
 
 ## What leaves your iPhone
 
@@ -79,18 +82,34 @@ about you or your dictations is sent to it.
 When Whisper does the listening, the recording stays on your iPhone. Only the
 words it heard are sent to Gemini, as text, to be tidied, together with the
 words you have taught it and your "About you" note. With no connection,
-nothing is sent at all. If live text is on, the sound still goes to Gemini
-while you speak; switch live text off if you want Whisper's recordings to
-stay entirely on the phone.
+nothing is sent at all.
+
+Which of the two listens depends on "When it listens":
+
+- "For every dictation": the recording is never sent to Gemini. If Whisper
+  cannot make out any words, or cannot run where you are dictating, you are
+  told so and nothing is sent. The keyboard hands such dictations to the app
+  unless Whisper has been shown to run inside the keyboard.
+- "When Gemini's best is used up, or no signal": Gemini normally hears the
+  recording, and Whisper steps in only then. If Whisper in turn hears
+  nothing, the recording may still go to Gemini.
+
+Live text is separate from both. While it is on, the sound goes to Gemini as
+you speak; switch live text off if you want recordings to stay entirely on
+the phone.
 
 ## The keyboard and "Allow Full Access"
 
 The SayLah keyboard needs Full Access for dictation only: to record after
 you tap its microphone button, to send that recording to Gemini, and to pass
-messages to the SayLah app on your iPhone. The keyboard does not record what
-you type, does not store it and does not send it anywhere. It counts key
-presses and times them, without the letters, so that slow typing can be
-found and fixed. Typing works
+messages to the SayLah app on your iPhone. The keyboard does not keep a
+record of what you type and does not send your typing anywhere. It counts
+key presses and times them, without the letters, so that slow typing can be
+found and fixed. To type the way you do, it keeps three small lists on your
+iPhone: words it corrected that you changed back twice (so it leaves them
+alone), which Chinese character you picked for a pinyin spelling, and pairs
+of everyday words you corrected once after a dictation (so it can tell a
+habit from a slip). These lists never leave your iPhone. Typing works
 without Full Access.
 
 ## Microphone
@@ -103,7 +122,10 @@ the keyboard comes back in the same text field within a minute, it carries
 on listening by itself and the whole dictation is written up when you tap
 stop. Otherwise the part already recorded is written up when the keyboard
 next appears, or deleted unheard if that is more than an hour later. Tap
-Cancel if you want a recording thrown away instead. If you record through the app and turn on "Keep
+Cancel if you want a recording thrown away instead. While the keyboard is
+writing a recording up, it also keeps a copy in that temporary storage, so
+the words survive if iOS closes the keyboard first; the copy is deleted as
+soon as the write-up ends. If you record through the app and turn on "Keep
 the microphone ready", iOS shows its orange microphone indicator during that
 time; nothing is recorded or sent until you tap the microphone.
 

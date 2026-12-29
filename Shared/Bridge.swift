@@ -121,6 +121,10 @@ enum Bridge {
         var holdToTalk: Bool = true
         /// A word corrected in the text field after a dictation is remembered.
         var learnFixes: Bool = true
+        /// Whisper is set to hear every dictation: a recording must never be sent to Gemini.
+        var soundStaysHere: Bool = false
+        /// When "Delete all my data" was last used, so the keyboard empties its own lists too.
+        var wipedAt: Double = 0
 
         init() {}
 
@@ -139,6 +143,8 @@ enum Bridge {
             localMic = (try? c.decodeIfPresent(Bool.self, forKey: .localMic)) ?? false
             holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? true
             learnFixes = (try? c.decodeIfPresent(Bool.self, forKey: .learnFixes)) ?? true
+            soundStaysHere = (try? c.decodeIfPresent(Bool.self, forKey: .soundStaysHere)) ?? false
+            wipedAt = (try? c.decodeIfPresent(Double.self, forKey: .wipedAt)) ?? 0
         }
     }
 

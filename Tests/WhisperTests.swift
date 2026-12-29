@@ -123,6 +123,12 @@ final class WhisperTests: XCTestCase {
         OnDevice.makeModel = { model }
     }
 
+    /// "Try it in the keyboard", asked for in the app and run by the keyboard.
+    private func passTrial() async {
+        OnDevice.askKeyboardTrial()
+        await OnDevice.keyboardTrialIfAsked()
+    }
+
     private func close(_ rig: KeyboardRig) {
         OnDevice.makeModel = nil
         OnDevice.reset()
@@ -150,8 +156,11 @@ final class WhisperTests: XCTestCase {
         XCTAssertFalse(OnDevice.usableInKeyboard, "nothing happens until the model is downloaded")
         try pretendDownloaded(whisper)
         XCTAssertTrue(OnDevice.isDownloaded)
-        XCTAssertTrue(OnDevice.usableInKeyboard)
         XCTAssertEqual(OnDevice.read().keyboardUse, .untried)
+        XCTAssertFalse(OnDevice.usableInKeyboard, "nor until it has been shown to run in the keyboard: a dictation is not the place to find out")
+        await passTrial()
+        XCTAssertEqual(OnDevice.read().keyboardUse, .works)
+        XCTAssertTrue(OnDevice.usableInKeyboard)
 
         // 1. An ordinary day: Gemini's best model hears the recording, and Whisper is left alone.
         await dictate(rig)
@@ -195,6 +204,7 @@ final class WhisperTests: XCTestCase {
         let rig = makeRig(gemini)
         defer { close(rig) }
         try pretendDownloaded(whisper)
+        await passTrial()
 
         await dictate(rig)
         XCTAssertEqual(whisper.heardCount, 1)
@@ -220,6 +230,7 @@ final class WhisperTests: XCTestCase {
         let rig = makeRig(gemini)
         defer { close(rig) }
         try pretendDownloaded(whisper)
+        await passTrial()
         Kit.noteDailyLimits(["gemini-3.8-flash", "gemini-3.6-flash"])
 
         // The mark of a use that never finished is found at the next start: iOS closed the keyboard.
@@ -247,11 +258,13 @@ final class WhisperTests: XCTestCase {
 
         // The app can ask for a fresh trial; the keyboard runs it the next time it shows.
         await OnDevice.keyboardTrialIfAsked()
-        XCTAssertEqual(whisper.loads, 0, "nothing is tried unless asked")
+        XCTAssertEqual(whisper.loads, 1, "nothing more is tried unless asked")
         OnDevice.askKeyboardTrial()
         XCTAssertTrue(OnDevice.read().keyboardTrialAsked)
+        XCTAssertFalse(OnDevice.usableInKeyboard, "asking again starts from a clean slate")
         await OnDevice.keyboardTrialIfAsked()
-        XCTAssertEqual(whisper.loads, 1)
+        XCTAssertEqual(whisper.loads, 2)
+        XCTAssertTrue(OnDevice.usableInKeyboard)
         XCTAssertEqual(OnDevice.read().keyboardUse, .works)
         XCTAssertFalse(OnDevice.read().keyboardTrialAsked)
         XCTAssertEqual(OnDevice.read().keyboard.loadSeconds, 0.5)

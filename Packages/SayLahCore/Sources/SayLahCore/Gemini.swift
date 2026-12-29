@@ -213,7 +213,54 @@ public actor GeminiClient {
             let fi = ((o["final"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return (tr.isEmpty ? fi : tr, fi.isEmpty ? tr : fi, true)
         }
+        // An answer cut off part-way (too long, or the connection dropped) is not valid
+        // JSON. Read what it holds, so that the words are typed and never the brackets.
+        if t.hasPrefix("{"), t.contains("\"transcript\"") || t.contains("\"final\"") {
+            let tr = cutOffValue("transcript", in: t).trimmingCharacters(in: .whitespacesAndNewlines)
+            let fi = cutOffValue("final", in: t).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (tr.isEmpty ? fi : tr, fi.isEmpty ? tr : fi, true)
+        }
         return (t, t, false)
+    }
+
+    /// The text of one field of a JSON object that may stop before its end.
+    static func cutOffValue(_ key: String, in text: String) -> String {
+        guard let found = text.range(of: "\"\(key)\"") else { return "" }
+        var rest = text[found.upperBound...].drop { $0 == " " || $0 == "\n" || $0 == "\t" }
+        guard rest.first == ":" else { return "" }
+        rest = rest.dropFirst().drop { $0 == " " || $0 == "\n" || $0 == "\t" }
+        guard rest.first == "\"" else { return "" }
+        rest = rest.dropFirst()
+        var out = ""
+        var escaped = false
+        var index = rest.startIndex
+        while index < rest.endIndex {
+            let c = rest[index]
+            index = rest.index(after: index)
+            if escaped {
+                escaped = false
+                switch c {
+                case "n": out.append("\n")
+                case "t": out.append("\t")
+                case "r": break
+                case "u":
+                    // Four hex digits; a cut-off or odd one is left out.
+                    let end = rest.index(index, offsetBy: 4, limitedBy: rest.endIndex) ?? rest.endIndex
+                    if rest.distance(from: index, to: end) == 4, let code = UInt32(rest[index..<end], radix: 16), let scalar = Unicode.Scalar(code) {
+                        out.unicodeScalars.append(scalar)
+                    }
+                    index = end
+                default: out.append(c)
+                }
+            } else if c == "\\" {
+                escaped = true
+            } else if c == "\"" {
+                return out
+            } else {
+                out.append(c)
+            }
+        }
+        return out
     }
 
     private func post(model: String, apiKey: String, payload: [String: Any], timeout: TimeInterval) async throws -> [String: Any] {

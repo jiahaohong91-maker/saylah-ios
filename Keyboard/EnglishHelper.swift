@@ -310,6 +310,14 @@ final class EnglishHelper {
         }
     }
 
+    /// Forgets every word it was told to leave alone.
+    func forgetKept() {
+        work.sync {
+            keptWords.removeAll()
+            remembered.removeAll()
+        }
+    }
+
     func keep(_ word: String) {
         work.sync {
             keptWords.insert(word.lowercased())

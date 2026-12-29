@@ -83,6 +83,7 @@ over on a private repository. Run it before every TestFlight upload.
 | Live text against Google | On the Mac, the app's own live-text code and Apple's web socket are run against Google's real streaming service with recordings of Singaporean speakers, including one dictation of over a minute. Needs the `GEMINI_API_KEY` secret; a failure is reported but does not stop the build |
 | Whisper on the phone (4) | With a stand-in for the model: Whisper listens in the keyboard once the best Gemini models are used up and only the words go to Flash-Lite; with no signal the words are typed as heard; a keyboard that iOS closed twice stops trying and can be asked again; in the app, from downloaded to tested to deleted |
 | Learning from edits in the text field (4) | A name corrected letter by letter after a dictation is remembered when the message is sent, shown on the keyboard, and joins My words in the app; the same correction twice adds nothing; rewording, Undo and a different message teach nothing; two everyday words are remembered the second time; nothing is followed with the setting off |
+| Safety (11) | Another empty text field gets neither the microphone nor the words without a tap; Undo leaves text alone once it has changed; a dictation made in the app is typed only where it was asked for; a recording being carried on survives a microphone that will not restart; a write-up keeps a copy on disk and can be given up on; set to hear every dictation, Whisper's recordings are never uploaded and the keyboard hands over to the app; Delete all my data empties the keyboard's own lists; a touch that slides off the mic records nothing; delete undoes a correction made by a comma; the keyboard is lower on its side; the keyboard's inbox keeps no more sounds than the app |
 | App features (2) | A voice note is written up and saved as a file; My words can be shared and imported |
 | Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |
 | Simulator walk-throughs (4) | First-run setup, every tab, dictating, fixing a word, practice recordings, the accuracy check, opening by the keyboard's link |
@@ -237,7 +238,9 @@ and a backup model yourself.
 | Typed at once | The moment you stop, the live text goes in; the tidied version replaces it a second or two later if the text is untouched |
 | Hold to talk | Hold the mic key while you speak and let go to finish. A quick tap still starts and stops |
 | Cancel | While listening, Cancel on the keyboard throws the recording away; nothing more is sent |
-| Scrolling mid-dictation | If the keyboard closes while it listens (scrolling a chat does this), the microphone stops but your words are kept. Tap the text field again within a minute and the keyboard carries on listening by itself; everything is typed as one piece when you tap stop. What you say while the keyboard is closed is not heard. After a minute, or in a different text field, the microphone stays off and the part already recorded is typed or waits under Last |
+| Scrolling mid-dictation | If the keyboard closes while it listens (scrolling a chat does this), the microphone stops but your words are kept. When the keyboard is back in the same text field within a minute, it carries on listening by itself. When it cannot tell (two empty message boxes look alike), it shows "Paused. Tap the mic to carry on." and waits for the tap. Everything is typed as one piece when you tap stop. What you say while the keyboard is closed is not heard. After a minute, or in a different text field, the part already recorded is written up and typed or waits under Last |
+| Where a dictation is typed | Only where the keyboard can tell it was meant to go: you tapped the mic on this keyboard, the app was listening while this keyboard showed, or the keyboard is back in the same text field. Otherwise it says "Your dictation is ready. Tap Last to type it here." Undo removes a dictation only while it is still the last thing in the text field |
+| Slow or unreachable Gemini | Cancel stays while the keyboard writes; tapping it frees the mic at once, and the text goes under Last if it arrives after all. Each model gets 40 seconds in the keyboard before the next is tried. While a recording is written up, a copy is kept on the phone so it survives iOS closing the keyboard |
 | Timer and sound meter | The keyboard shows "Listening 0:07" and five bars that move with your voice |
 | Last | Types the most recent dictation again; touch and hold for your exact words |
 | Learn from my corrections | SayLah keeps the sound of your last 20 dictations of 30 seconds or less. Fix a word in History, or rewrite "what you really said", and that recording becomes a voice sample with the corrected words |
@@ -314,7 +317,8 @@ outside your team and for the App Store.
 ### 8. Upload
 
 Run **Build and test** first and check it is green. Then Actions tab >
-**Upload to TestFlight** > Run workflow. When it finishes, the
+**Upload to TestFlight** > Run workflow. It refuses a commit that has not
+passed Build and test, so run that first. When it finishes, the
 build appears in App Store Connect under TestFlight after Apple processes it.
 The first upload went through on 26 December 2026 (build 5), after three
 fixes found along the way. If a later run stops, its log says what went wrong.

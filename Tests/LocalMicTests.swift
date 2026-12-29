@@ -116,7 +116,7 @@ final class LocalMicTests: XCTestCase {
         XCTAssertGreaterThan(rig.keyboard.meter.litBars, 0, "the meter shows the microphone is hearing sound")
         rig.tapMic()
         XCTAssertEqual(rig.status, "Writing…")
-        XCTAssertTrue(rig.keyboard.cancelButton.isHidden)
+        XCTAssertFalse(rig.keyboard.cancelButton.isHidden, "Cancel stays, to stop waiting if Gemini is slow")
         XCTAssertFalse(mic.isCapturing, "the microphone is off as soon as stop is tapped")
         await waitUntil("the text is typed") { !rig.field.text.isEmpty }
         XCTAssertEqual(rig.field.text.trimmingCharacters(in: .whitespaces), FakeGeminiTransport.finalText)

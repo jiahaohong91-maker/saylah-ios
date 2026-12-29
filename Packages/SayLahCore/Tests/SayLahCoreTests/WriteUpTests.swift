@@ -115,6 +115,76 @@ final class WriteUpTests: XCTestCase {
         }
     }
 
+    func testSetToAlwaysTheRecordingIsNeverSentToGemini() async throws {
+        var s = AppSettings()
+        s.onDevice = .always
+        struct Deaf: Error {}
+
+        // 1. Whisper hears nothing: nothing is sent, and the reason is given.
+        let quiet = FakeTransport([answer("x", "X")])
+        do {
+            _ = try await WriteUp.run(client: GeminiClient(transport: quiet), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: { "  " }, soundStaysHere: true)
+            XCTFail("there were no words to type")
+        } catch let error as GeminiError {
+            XCTAssertEqual(error.message, WriteUp.whisperHeardNothing)
+        }
+        XCTAssertTrue(sent(quiet).isEmpty, "the recording did not go to Gemini")
+
+        // 2. Whisper fails outright: the same.
+        let broken = FakeTransport([answer("x", "X")])
+        do {
+            _ = try await WriteUp.run(client: GeminiClient(transport: broken), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: { throw Deaf() }, soundStaysHere: true)
+            XCTFail("there were no words to type")
+        } catch let error as GeminiError {
+            XCTAssertEqual(error.message, WriteUp.whisperHeardNothing)
+        }
+        XCTAssertTrue(sent(broken).isEmpty)
+
+        // 3. Whisper cannot run here at all (a keyboard without the memory for it): the same, with where to go.
+        let absent = FakeTransport([answer("x", "X")])
+        do {
+            _ = try await WriteUp.run(client: GeminiClient(transport: absent), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: nil, soundStaysHere: true)
+            XCTFail("there were no words to type")
+        } catch let error as GeminiError {
+            XCTAssertEqual(error.message, WriteUp.whisperNotHere)
+        }
+        XCTAssertTrue(sent(absent).isEmpty)
+
+        // 4. Live text was on, so the streaming model already has the words: they are tidied, as text.
+        let live = FakeTransport([answer("lunch at one lah", "Lunch at one lah.")])
+        let r = try await WriteUp.run(client: GeminiClient(transport: live), apiKey: "k", settings: s, limits: ModelLimits(),
+                                      system: "s", audioParts: audio, onDevice: { "" }, liveText: { "lunch at one lah" }, soundStaysHere: true)
+        XCTAssertEqual(r.listener, .liveText)
+        XCTAssertEqual(sent(live).map { $0.sound }, [false], "only words were sent")
+
+        // 5. Without that promise (the middle setting), Gemini may still hear what Whisper could not.
+        s.onDevice = .fallback
+        let now = Date()
+        let open = FakeTransport([answer("hello", "Hello.")])
+        let heard = try await WriteUp.run(client: GeminiClient(transport: open), apiKey: "k", settings: s, limits: bestOut(now),
+                                          system: "s", audioParts: audio, onDevice: { "" }, now: now)
+        XCTAssertEqual(heard.listener, .gemini)
+        XCTAssertEqual(sent(open).first?.sound, true)
+    }
+
+    func testAnAnswerCutOffPartWayIsStillRead() {
+        // Gemini ran out of room in the middle of the tidied text.
+        let cut = "{\"transcript\": \"ok so tomorrow can meet\", \"final\": \"Tomorrow we can meet at 3.\\nBring the \\\"blue\\\" file and"
+        let read = GeminiClient.parseResult(cut)
+        XCTAssertEqual(read.transcript, "ok so tomorrow can meet")
+        XCTAssertEqual(read.finalText, "Tomorrow we can meet at 3.\nBring the \"blue\" file and", "the words, not the brackets")
+        // Cut off before the tidied text began: the words as heard are used.
+        let early = GeminiClient.parseResult("{\"transcript\": \"ok so tomorrow can")
+        XCTAssertEqual(early.finalText, "ok so tomorrow can")
+        XCTAssertFalse(early.finalText.contains("{"))
+        // A whole answer is read as before, and plain text is left alone.
+        XCTAssertEqual(GeminiClient.parseResult("{\"transcript\": \"a\", \"final\": \"B.\"}").finalText, "B.")
+        XCTAssertEqual(GeminiClient.parseResult("Just words.").finalText, "Just words.")
+    }
+
     func testWithoutWhisperTheLiveTextIsTidiedInsteadOfFlashLiteHearing() async throws {
         let now = Date()
         let t = FakeTransport([answer("lunch at one lah", "Lunch at one lah.")])

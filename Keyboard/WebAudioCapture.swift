@@ -69,7 +69,12 @@ final class WebAudioCapture: NSObject, KeyboardAudioSource {
     func start() {
         guard isReady, !isCapturing else { return }
         isCapturing = true
-        heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            // With its recorder gone, the timer has nothing left to do.
+            guard self != nil else {
+                timer.invalidate()
+                return
+            }
             Task { @MainActor in self?.webView.evaluateJavaScript("captureHeartbeat(); 0", completionHandler: nil) }
         }
         webView.evaluateJavaScript("startCapture(); 0") { [weak self] _, error in

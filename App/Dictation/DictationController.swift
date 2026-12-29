@@ -223,7 +223,9 @@ final class DictationController: ObservableObject {
         do {
             // Who listens (Gemini with the best model that has allowance left, or Whisper here) is decided in WriteUp.
             let r = try await WriteUp.run(client: model.gemini, apiKey: Keychain.readKey(), settings: s, limits: Kit.limits(),
-                                          system: system, audioParts: parts, onDevice: whisper, timeout: isNote ? 240 : 90)
+                                          system: system, audioParts: parts, onDevice: whisper,
+                                          soundStaysHere: s.onDevice == .always && OnDevice.isDownloaded,
+                                          timeout: isNote ? 240 : 60)
             Kit.noteDailyLimits(r.dailyLimited)
             if id != jobID { return }
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
