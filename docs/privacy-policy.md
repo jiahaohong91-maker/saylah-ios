@@ -64,13 +64,17 @@ and no tracking.
 
 ## Live text
 
-While "Live text while I speak" is on (the default), a recording made on the
-keyboard is also sent to Gemini as you speak, not only when you stop, so
-that your words can be shown on the keyboard while you talk. It goes to the
-same Google service, with the same key and under the same terms. If you tap
-Cancel, sending stops at once and nothing is typed or kept, but the sound
-sent up to that moment has already reached Google. Switch the setting off
-and nothing is sent until you stop.
+While "Live text while I speak" is on (the default), the sound of a dictation
+made on the keyboard is sent to Gemini as you speak, so that your words can
+be shown on the keyboard while you talk. It goes to the same Google service,
+with the same key and under the same terms. When you stop, the words it
+heard are sent to Gemini once more, as text, to be tidied. The recording
+itself is sent again only if live text heard nothing, or if you switch on
+"Hear the recording a second time"; your practice recordings travel only
+with a recording, so they are not sent otherwise. If you tap Cancel, sending
+stops at once and nothing is typed or kept, but the sound sent up to that
+moment has already reached Google. Switch live text off and nothing is sent
+until you stop; the recording is then sent when you do.
 
 ## Whisper on this iPhone
 
@@ -128,7 +132,10 @@ next appears, or deleted unheard if that is more than an hour later. Tap
 Cancel if you want a recording thrown away instead. While the keyboard is
 writing a recording up, it also keeps a copy in that temporary storage, so
 the words survive if iOS closes the keyboard first; the copy is deleted as
-soon as the write-up ends. If you record through the app and turn on "Keep
+soon as the write-up ends. If Gemini could not be reached and nothing could
+be typed, the recording is kept there for up to an hour so that you can send
+it again with Retry; it is deleted when you do, when a later dictation is
+typed, or when the hour is up. If you record through the app and turn on "Keep
 the microphone ready", iOS shows its orange microphone indicator during that
 time; nothing is recorded or sent until you tap the microphone.
 

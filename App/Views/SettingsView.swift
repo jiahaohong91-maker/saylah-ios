@@ -193,6 +193,8 @@ struct SettingsView: View {
                         if model.settings.liveText {
                             Toggle("Type it at once, tidy after", isOn: model.binding(\.typeLiveFirst))
                                 .accessibilityIdentifier("settings-type-live-first")
+                            Toggle("Hear the recording a second time", isOn: model.binding(\.rehear))
+                                .accessibilityIdentifier("settings-rehear")
                         }
                         Toggle("Hold the mic to talk", isOn: model.binding(\.holdToTalk))
                             .accessibilityIdentifier("settings-hold-to-talk")
@@ -203,7 +205,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.\n\nLive text sends the sound to Google while you are still speaking, so the words show on the keyboard as you talk. When you stop, the keyboard types a quick tidy of those words within a second or two, and Gemini's best model hears the recording once more: if its text is better and comes within a few seconds, it takes the place of what was typed, unless you have touched it. \"Type it at once\" puts the words in untidied the moment you stop, then swaps in the tidied version. Hold the mic to talk: keep the mic key pressed while you speak and let go to finish; a quick tap still starts and stops.")
+                    Text("With \"Record inside the keyboard\" on, the mic button records without leaving the app you are in. Apple does not officially support this, so a future iOS update may stop it; the mic button then opens SayLah to record instead. While it is on, your Gemini key is also kept in the private storage SayLah shares with its keyboard.\n\nLive text sends the sound to Google while you are still speaking, so the words show on the keyboard as you talk. \"Type it at once\" puts those words into your message the instant you stop, waiting for nothing, and a second or two later swaps in the tidied version if you have not touched or sent it. Switch it off to have the text typed once, already tidied, after a short wait.\n\n\"Hear the recording a second time\" also sends the recording to Gemini's best model. It can catch names and mixed Mandarin that the live text missed, but it takes several seconds, uses your daily allowance of the best models, and changes the text again when it arrives. Hold the mic to talk: keep the mic key pressed while you speak and let go to finish; a quick tap still starts and stops.")
                 }
 
                 Section {

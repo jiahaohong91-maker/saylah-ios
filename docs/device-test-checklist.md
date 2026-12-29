@@ -60,9 +60,11 @@ iPhone, and note what happened for any that fail.
 - [ ] Mixed English and Mandarin shows in both scripts in the live text
 - [ ] Tapping the red button shows "Writing…", then types the tidied text, and "Undo" appears
 - [ ] SayLah > Settings > Keyboard speed lists that dictation as "Tidied text typed after N s." with the model's name
-- [ ] Tidied text appears within about 2 seconds of tapping stop, with "Typed. Checking the recording…", and may change slightly within the next few seconds; Keyboard speed says "a quick tidy was typed first" and how long the better text took
+- [ ] The words appear in the message the moment you tap stop, with "Typed. Tidying…", and the tidied version replaces them a second or two later; Keyboard speed says "The tidied text came N s after the stop"
+- [ ] In flight mode with live text on (start dictating, then switch flight mode on before you stop): the words are still typed the moment you stop, and the keyboard says "Kept the live text."
+- [ ] With "Hear the recording a second time" on and "Type it at once" off: tidied text appears within about 2 seconds with "Typed. Checking the recording…", and may change slightly within the next few seconds
 - [ ] The keyboard never shows "Writing…" for more than about 8 seconds
-- [ ] In flight mode with live text on or off: after a dictation the keyboard says the recording is kept, and the Last button reads Retry. Flight mode off, tap Retry: the text is typed
+- [ ] In flight mode with live text off: after a dictation the keyboard says the recording is kept, and the Last button reads Retry. Flight mode off, tap Retry: the text is typed
 - [ ] With a very weak signal: after about 8 seconds the live text is typed as heard, with "Typed. Tidying…"
 - [ ] With "Type it at once, tidy after" switched on: tapping the red button types the live text at once, and a second or two later the tidied version takes its place (status goes from "Typed. Tidying…" to "Typed"). If it does not, note what the keyboard says and what Keyboard speed lists
 - [ ] In WhatsApp, if you tap Send before the tidied version arrives, nothing else changes

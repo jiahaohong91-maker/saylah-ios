@@ -33,6 +33,7 @@ final class SafetyTests: XCTestCase {
             $0.keyboardMic = true
             $0.liveText = false
             $0.typeLiveFirst = false
+            $0.rehear = true
             $0.onDevice = .off
         }
         app.dictation.clearError()
@@ -45,6 +46,7 @@ final class SafetyTests: XCTestCase {
         app.update {
             $0.liveText = true
             $0.typeLiveFirst = true
+            $0.rehear = false
             $0.onDevice = AppSettings().onDevice
         }
         app.importKeyboardDictations()

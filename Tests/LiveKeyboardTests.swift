@@ -106,6 +106,7 @@ final class LiveKeyboardTests: XCTestCase {
             $0.keyboardMic = true
             $0.liveText = true
             $0.typeLiveFirst = true
+            $0.rehear = true
             $0.holdToTalk = true
             change(&$0)
         }
@@ -118,6 +119,7 @@ final class LiveKeyboardTests: XCTestCase {
         AppModel.shared.update {
             $0.liveText = true
             $0.typeLiveFirst = true
+            $0.rehear = false
             $0.holdToTalk = true
         }
         SayLah.Bridge.overrideDirectory = nil

@@ -5,8 +5,17 @@ import SayLahCore
 
 /// A stand-in Gemini that takes its time over the recording but not over words,
 /// as the real one can: hearing sound is the slow part.
+/// Counts the requests that carried a recording.
+final class Tally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var sound: Int { lock.lock(); defer { lock.unlock() }; return count }
+    func heardSound() { lock.lock(); count += 1; lock.unlock() }
+}
+
 struct UnevenGemini: HTTPTransport {
     static let quickText = "Lunch at one."
+    var tally: Tally?
     /// Seconds before the request that carries the recording is answered.
     var soundSeconds = 0.3
     /// The recording is never written up: every model times out.
@@ -17,6 +26,7 @@ struct UnevenGemini: HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, Int) {
         let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
         if body.contains("inline_data") {
+            tally?.heardSound()
             try? await Task.sleep(nanoseconds: UInt64(soundSeconds * 1_000_000_000))
             if soundFails { throw URLError(.timedOut) }
             return try await FakeGeminiTransport().send(request)
@@ -58,7 +68,9 @@ final class SlowGeminiTests: XCTestCase {
     }
 
     /// `quick`: how long the best model is waited for before the quick tidy is typed.
-    private func makeRig(_ gemini: HTTPTransport, quick: Double = 0.9, live: Bool = true) -> KeyboardRig {
+    /// `rehear` and `atOnce` are the two switches under Settings. Most tests here are about the
+    /// second hearing, which is off as shipped; the last section is about what is shipped.
+    private func makeRig(_ gemini: HTTPTransport, quick: Double = 0.9, live: Bool = true, rehear: Bool = true, atOnce: Bool = false) -> KeyboardRig {
         let rig = KeyboardRig { keyboard in
             keyboard.localMicAllowed = true
             keyboard.audioSourceOverride = FakeMicrophone()
@@ -73,7 +85,8 @@ final class SlowGeminiTests: XCTestCase {
         app.update {
             $0.keyboardMic = true
             $0.liveText = live
-            $0.typeLiveFirst = false
+            $0.typeLiveFirst = atOnce
+            $0.rehear = rehear
             $0.onDevice = .off
         }
         app.dictation.clearError()
@@ -89,6 +102,7 @@ final class SlowGeminiTests: XCTestCase {
         app.update {
             $0.liveText = true
             $0.typeLiveFirst = true
+            $0.rehear = false
             $0.onDevice = AppSettings().onDevice
         }
         app.importKeyboardDictations()
@@ -198,9 +212,9 @@ final class SlowGeminiTests: XCTestCase {
         await waitUntil("the tidied text takes its place") { rig.field.text == self.better }
     }
 
-    // MARK: as shipped: the words first, the second hearing after
+    // MARK: the second hearing, with no wait for it
 
-    func testAsShippedTheTidiedWordsAreTypedWithoutWaitingForTheRecording() async throws {
+    func testWithTheSecondHearingOnTheTidiedWordsAreStillTypedWithoutWaitingForIt() async throws {
         guard ready else { return }
         let rig = makeRig(UnevenGemini(soundSeconds: 2.5), quick: 0)
         defer { close(rig) }
@@ -259,5 +273,60 @@ final class SlowGeminiTests: XCTestCase {
         await waitUntil("the words are typed") { rig.field.text == self.better }
         XCTAssertFalse(KeyboardViewController.hasUnsent)
         XCTAssertEqual(last.title(for: .normal), "Last")
+    }
+
+    // MARK: as shipped: typed at the stop, tidied after, the recording not sent
+
+    func testAsShippedTheWordsAreTypedTheInstantSpeechStopsAndTidiedAfter() async throws {
+        guard ready else { return }
+        XCTAssertTrue(AppSettings().typeLiveFirst)
+        XCTAssertFalse(AppSettings().rehear)
+        let tally = Tally()
+        let rig = makeRig(UnevenGemini(tally: tally, soundSeconds: 0.3, wordsSeconds: 1.5), rehear: false, atOnce: true)
+        defer { close(rig) }
+
+        await speak(rig)
+        // No request has been answered yet, and none is waited for.
+        await waitUntil("the words on show are typed at once", timeout: 0.4) { rig.field.text.hasPrefix("Lunch at") }
+        XCTAssertTrue(rig.keyboard.livePanel.isHidden, "the keys are back")
+        XCTAssertTrue(rig.keyboard.cancelButton.isHidden, "there is nothing to wait for or cancel")
+        // A moment later Google has settled the last words, and they are put right where they stand.
+        await waitUntil("the settled words", timeout: 1) { rig.field.text == self.heard }
+        XCTAssertEqual(rig.status, "Typed. Tidying…")
+        // Then the tidied version takes their place.
+        await waitUntil("the tidied version takes their place", timeout: 4) { rig.field.text == self.quick }
+        XCTAssertEqual(outcomes.last, "Live text was typed, then swapped for the tidied text.")
+        XCTAssertEqual(Bridge.readLast()?.text, quick)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(tally.sound, 0, "the recording is not sent to be heard again")
+        XCTAssertEqual(rig.field.text, quick, "and nothing changes the text afterwards")
+    }
+
+    func testAsShippedWithGeminiOutOfReachTheWordsAreTypedAllTheSame() async throws {
+        guard ready else { return }
+        let rig = makeRig(PatchyGemini(), rehear: false, atOnce: true)
+        defer { close(rig) }
+
+        await speak(rig)
+        await waitUntil("the words on show are typed at once", timeout: 0.4) { rig.field.text.hasPrefix("Lunch at") }
+        await waitUntil("the keyboard says they were not tidied") { rig.status.hasPrefix("Kept the live text.") }
+        XCTAssertEqual(rig.field.text, heard)
+        XCTAssertFalse(KeyboardViewController.hasUnsent, "the words are in the message: there is nothing to send again")
+    }
+
+    func testWithTypeAtOnceOffTheTidiedWordsAreTypedOnceAndTheRecordingIsNotSent() async throws {
+        guard ready else { return }
+        let tally = Tally()
+        let rig = makeRig(UnevenGemini(tally: tally, soundSeconds: 5, wordsSeconds: 0.3), rehear: false, atOnce: false)
+        defer { close(rig) }
+
+        await speak(rig)
+        XCTAssertEqual(rig.status, "Writing…")
+        XCTAssertEqual(rig.field.text, "")
+        await waitUntil("the tidied words are typed", timeout: 2.5) { !rig.field.text.isEmpty }
+        XCTAssertEqual(rig.field.text, quick, "typed once, already tidied")
+        XCTAssertTrue(outcomes.last?.hasPrefix("Tidied text typed after") ?? false, outcomes.last ?? "")
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(tally.sound, 0)
     }
 }

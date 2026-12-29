@@ -30,6 +30,7 @@ final class TidySwapTests: XCTestCase {
             $0.keyboardMic = true
             $0.liveText = true
             $0.typeLiveFirst = typeAtOnce
+            $0.rehear = true
             $0.onDevice = .off
         }
         app.dictation.clearError()
@@ -42,6 +43,7 @@ final class TidySwapTests: XCTestCase {
         app.update {
             $0.liveText = true
             $0.typeLiveFirst = true
+            $0.rehear = false
             $0.onDevice = AppSettings().onDevice
         }
         app.importKeyboardDictations()
@@ -69,7 +71,6 @@ final class TidySwapTests: XCTestCase {
 
     func testByDefaultTheTidiedTextIsWhatGetsTyped() async throws {
         guard ready else { return }
-        XCTAssertFalse(AppSettings().typeLiveFirst, "a new install types the tidied text, not the live text first")
         let rig = makeRig(FakeMicrophone(), typeAtOnce: false)
         defer { close(rig) }
 

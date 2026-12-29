@@ -631,17 +631,25 @@ final class LiveTextTests: XCTestCase {
     func testTheNewSwitchesAreOnByDefaultAndSurviveOlderSettings() throws {
         let fresh = AppSettings()
         XCTAssertTrue(fresh.liveText && fresh.holdToTalk)
-        XCTAssertFalse(fresh.typeLiveFirst, "the tidied text is what gets typed, unless asked otherwise")
+        XCTAssertTrue(fresh.typeLiveFirst, "the words are typed the instant speech ends, and tidied after")
+        XCTAssertFalse(fresh.rehear, "the recording is not sent to be heard again unless asked for")
         let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"model": "gemini-3.5-flash-lite"}"#.utf8))
-        XCTAssertTrue(old.liveText && !old.typeLiveFirst && old.holdToTalk, "settings saved before these existed get the defaults")
+        XCTAssertTrue(old.liveText && old.typeLiveFirst && !old.rehear && old.holdToTalk, "settings saved before these existed get the defaults")
+        // The switch was turned off for everyone under its old name, when the swap was slow.
+        // That old value no longer counts: only a choice made under the new name does.
+        let switchedOff = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"typeLiveFirst": false, "liveText": true}"#.utf8))
+        XCTAssertTrue(switchedOff.typeLiveFirst)
         var off = AppSettings()
         off.liveText = false
         off.holdToTalk = false
         let back = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
         XCTAssertFalse(back.liveText)
         XCTAssertFalse(back.holdToTalk)
-        XCTAssertFalse(back.typeLiveFirst)
-        off.typeLiveFirst = true
-        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off)).typeLiveFirst)
+        XCTAssertTrue(back.typeLiveFirst)
+        off.typeLiveFirst = false
+        off.rehear = true
+        let chosen = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
+        XCTAssertFalse(chosen.typeLiveFirst)
+        XCTAssertTrue(chosen.rehear)
     }
 }

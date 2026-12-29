@@ -33,22 +33,24 @@ Gemini API key. There is no server: everything else stays on the phone.
    starts listening right there; you stay in the app you are typing in.
 2. While you speak, your words show on the keyboard in place of the keys
    (live text).
-3. You tap the red button, or let go. The live text is complete by then, so
-   its words are tidied by a Flash-Lite model (words only, no sound to
-   upload) and typed a second or two later. Meanwhile the recording goes to
-   Gemini's best model to be heard a second time; if its text differs and
-   arrives within 8 seconds, and nothing has been touched, it takes the
-   place of what was typed. If you have already sent or edited the message,
-   or it comes later than that, your text is left alone and the better text
-   is under Last. If Gemini has not answered at all after 8 seconds, the
-   live text is typed as heard. If Gemini cannot be reached and nothing
-   could be typed, the recording is kept for an hour and the Last button
-   reads Retry: one tap sends it again. With "Type it
-   at once, tidy after" switched on, the live text is typed straight away and
-   the tidied version takes its place when it arrives, as long as you have
-   not touched the text in between; if the keyboard cannot make that swap, it
-   says so and the tidied text is under Last. That switch is off unless you
-   turn it on, because the swap depends on the app you are typing in.
+3. You tap the red button, or let go. The words on show go into your
+   message at that instant: no request is made first, so no slow model and
+   no loss of signal can hold the typing up. A fraction of a second later
+   Google has settled the last words and they are put right where they
+   stand. The words then go to a Flash-Lite model as text to be tidied, and a
+   second or two later the tidied version takes their place, as long as you
+   have not touched or sent the message; if the keyboard cannot make that
+   swap, it says so and the tidied text is under Last. If Gemini cannot be
+   reached, the words simply stay as typed. The recording is not uploaded.
+   Two switches change this. With "Type it at once, tidy after" off, nothing
+   is typed until the tidied words are ready (a second or two), or after 8
+   seconds the live text as heard. With "Hear the recording a second time"
+   on, the recording also goes to Gemini's best model, which hears names and
+   mixed Mandarin better but takes several seconds; its text replaces what
+   was typed if it comes within 8 seconds and nothing has been touched. If
+   live text heard nothing, or is off, the recording is always sent, and if
+   Gemini cannot be reached then, it is kept for an hour and the Last button
+   reads Retry: one tap sends it again.
 4. The dictation is added to the app's History the next time you open SayLah.
 
 Live text comes from Google's streaming speech model, Gemini 3.5 Transcribe
@@ -98,7 +100,8 @@ over on a private repository. Run it before every TestFlight upload.
 | Whisper on the phone (4) | With a stand-in for the model: Whisper listens in the keyboard once the best Gemini models are used up and only the words go to Flash-Lite; with no signal the words are typed as heard; a keyboard that iOS closed twice stops trying and can be asked again; in the app, from downloaded to tested to deleted |
 | Learning from edits in the text field (4) | A name corrected letter by letter after a dictation is remembered when the message is sent, shown on the keyboard, and joins My words in the app; the same correction twice adds nothing; rewording, Undo and a different message teach nothing; two everyday words are remembered the second time; nothing is followed with the setting off |
 | Safety (11) | Another empty text field gets neither the microphone nor the words without a tap; Undo leaves text alone once it has changed; a dictation made in the app is typed only where it was asked for; a recording being carried on survives a microphone that will not restart; a write-up keeps a copy on disk and can be given up on; set to hear every dictation, Whisper's recordings are never uploaded and the keyboard hands over to the app; Delete all my data empties the keyboard's own lists; a touch that slides off the mic records nothing; delete undoes a correction made by a comma; the keyboard is lower on its side; the keyboard's inbox keeps no more sounds than the app |
-| A slow or silent Gemini (8) | As shipped, the tidied words are typed within a second or so of the stop, without waiting for the recording to be written up, and the second hearing then takes their place; a better text that comes late changes nothing; a quick tidy that was sent or edited is left alone without a word, with the better text under Last; if the recording cannot be written up the quick tidy stays; with nothing from Gemini at all the live text is typed rather than wait; with no signal the recording is kept, Retry is offered in place of Last, and one tap types it once there is signal |
+| As shipped (3) | The words on show are typed within a fraction of a second of the stop, before any request is answered, the settled words are put right where they stand, and the tidied version then takes their place, with no request carrying the recording; with Gemini out of reach the words are typed all the same and nothing is kept for Retry; with "type at once" off the tidied words are typed once and the recording is still not sent |
+| A slow or silent Gemini, with the second hearing on (8) | As shipped, the tidied words are typed within a second or so of the stop, without waiting for the recording to be written up, and the second hearing then takes their place; a better text that comes late changes nothing; a quick tidy that was sent or edited is left alone without a word, with the better text under Last; if the recording cannot be written up the quick tidy stays; with nothing from Gemini at all the live text is typed rather than wait; with no signal the recording is kept, Retry is offered in place of Last, and one tap types it once there is signal |
 | Tidied text and the swap (3) | By default the first thing typed is the tidied text; with "Type it at once" on, the live text gives way to the tidied text, and when it cannot (the text changed, or the app shows the keyboard nothing) the keyboard says so and one tap on Last puts it in; how each dictation ended is noted for the app; the live text is found before the cursor even when the app shows only its end or changed a character inside it |
 | App features (2) | A voice note is written up and saved as a file; My words can be shared and imported |
 | Hand-off test | The fall-back path: the keyboard's mic opens the app, the app listens, the keyboard's stop button ends it and the text is typed; then again with the microphone kept ready; cancel; too-short recordings |

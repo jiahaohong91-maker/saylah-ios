@@ -69,6 +69,7 @@ final class KeyboardClosedTests: XCTestCase {
             $0.keyboardMic = true
             $0.liveText = live
             $0.typeLiveFirst = live
+            $0.rehear = true
             // Gemini alone here, whatever an earlier test left Whisper as.
             $0.onDevice = .off
             change(&$0)
@@ -82,6 +83,7 @@ final class KeyboardClosedTests: XCTestCase {
         AppModel.shared.update {
             $0.liveText = true
             $0.typeLiveFirst = true
+            $0.rehear = false
             $0.onDevice = AppSettings().onDevice
         }
         let app = AppModel.shared

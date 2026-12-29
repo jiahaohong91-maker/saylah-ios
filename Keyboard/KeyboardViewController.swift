@@ -1613,6 +1613,7 @@ final class KeyboardViewController: UIInputViewController {
             self?.typeDictation(text, early: true)
         }
         made.onBetterText = { [weak self] early, better, quiet in self?.replaceEarly(early, with: better, quiet: quiet) }
+        made.onSettledText = { [weak self] early, settled in self?.settleEarly(early, with: settled) ?? false }
         made.onNote = { [weak self] message in self?.flash(message, seconds: 6) }
         made.onChange = { [weak self] in self?.refreshStatus() }
         made.onAudioAtRisk = { audio in KeyboardViewController.keepOnDisk(audio) }
@@ -1947,6 +1948,22 @@ final class KeyboardViewController: UIInputViewController {
     /// but only if it is still exactly what sits before the cursor. If the
     /// person has typed, deleted, sent or moved on, their text is left alone
     /// (the tidied version is still under Last).
+    /// The words typed the moment the speaker stopped ended in Google's guess; a fraction of a
+    /// second later it has settled them (a full stop, a corrected last word). They are put right
+    /// where they stand, if nothing has been touched; the tidied text still follows.
+    private func settleEarly(_ early: String, with settled: String) -> Bool {
+        let before = proxy.documentContextBeforeInput ?? ""
+        guard pendingEarly == early, lastKeyAt <= earlyAt, before.hasSuffix(early) else { return false }
+        for _ in 0..<early.count { proxy.deleteBackward() }
+        proxy.insertText(settled)
+        pendingEarly = settled
+        lastInserted = settled
+        lastInsertCount = settled.count
+        updateShiftForContext()
+        refreshSuggestions()
+        return true
+    }
+
     /// `quiet`: the text typed early was a quick tidy, proper text already. The better text
     /// takes its place only when nothing at all has been touched, and without a word otherwise.
     private func replaceEarly(_ early: String, with better: String, quiet: Bool = false) {

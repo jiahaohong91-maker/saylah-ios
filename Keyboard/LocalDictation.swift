@@ -37,6 +37,8 @@ final class LocalDictation {
     /// The live text, typed the moment speech ends while the tidied version is still being written.
     var onEarlyText: ((String) -> Void)?
     /// The tidied version of text that `onEarlyText` already typed.
+    /// The words typed at the stop ended in a guess; Google has now settled them. True if they were put in.
+    var onSettledText: ((_ early: String, _ settled: String) -> Bool)?
     /// Gemini could not be reached and nothing was typed: the recording and its style, to be tried again.
     var onUnsent: ((Data, String) -> Void)?
     /// `quiet`: what was typed early was already tidied, so if the better text cannot go in, nothing need be said.
@@ -454,59 +456,75 @@ final class LocalDictation {
             return out
         }
 
-        // The live text is settled a fraction of a second after speech ends.
-        // With "type at once" on, it goes in right away and the tidied version replaces it when ready.
-        let heardTask = Task { @MainActor [weak self] () -> String in
-            if live == nil && before == nil { return "" }
-            let earlier = await before?.value ?? ""
-            var settled = ""
-            if let live = live { settled = await live.finish(wait: 1.5) }
-            let heard = TextRules.applyAlways(LocalDictation.joined(earlier, settled), corrections: corrections)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let self = self, self.job == current else { return heard }
-            if live != nil {
-                self.liveText = heard
-                self.onLive?()
-            }
-            if live != nil, s.typeLiveFirst, !heard.isEmpty, self.finishedJob != current, self.phase == .writing, !self.keyboardGone {
-                let out = spaced(heard)
-                self.early = (current, out)
-                self.earlyIsTidy = false
-                self.tidying = true
-                self.liveActive = false
-                self.phase = .idle
-                self.onEarlyText?(out)
-            }
-            return heard
-        }
-
-        // Nobody waits on a slow model. The recording is heard by the best model as before, and
-        // when that answers quickly its text is typed and that is all. When it has not answered
-        // a few seconds after the stop, a quick tidy of the live text (words alone, which a
-        // Flash-Lite model does in a second or two) is typed instead, and the better text takes
-        // its place when it comes, if nothing has been touched. And when Gemini does not answer
-        // at all, the live text goes in as heard rather than leave the keyboard on "Writing…".
         let limits = Kit.limits()
         let began = Date()
-        func typeEarly(_ text: String, tidy: Bool, outcome: String) {
+        func typeEarly(_ text: String, tidy: Bool, outcome: String?) {
             guard job == current, finishedJob != current, phase == .writing, !keyboardGone, early?.job != current else { return }
             early = (current, text)
             earlyIsTidy = tidy
             tidying = true
             liveActive = false
             phase = .idle
-            Bridge.noteOutcome(outcome)
+            if let outcome = outcome { Bridge.noteOutcome(outcome) }
             onEarlyText?(text)
         }
         func wait(until seconds: Double) async {
             let left = seconds - Date().timeIntervalSince(began)
             if left > 0 { try? await Task.sleep(nanoseconds: UInt64(left * 1_000_000_000)) }
         }
+
+        // Typing waits for nothing. The words are on show already when the speaker stops, so with
+        // "type at once" on they go in at that instant, before any request is made: no model, slow
+        // or silent, and no loss of signal can hold them up. What follows only improves them.
+        let shownAtStop = live == nil ? "" : TextRules.applyAlways(liveText, corrections: corrections).trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.typeLiveFirst, !shownAtStop.isEmpty {
+            typeEarly(spaced(shownAtStop), tidy: false, outcome: nil)
+        }
+
+        // Google settles the last words a fraction of a second after speech ends.
+        let heardTask = Task { @MainActor [weak self] () -> String in
+            if live == nil && before == nil { return "" }
+            let earlier = await before?.value ?? ""
+            var words = ""
+            if let live = live {
+                _ = await live.finish(wait: 1.0)
+                // Usually all of it is settled by now. When Google is slow, its guess for the last
+                // words, which is what the speaker was shown, stands in for them rather than nothing.
+                words = live.failed ? "" : live.text
+            }
+            let heard = TextRules.applyAlways(LocalDictation.joined(earlier, words), corrections: corrections)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let self = self, self.job == current else { return heard }
+            if live != nil {
+                self.liveText = heard
+                self.onLive?()
+            }
+            if live != nil, s.typeLiveFirst, !heard.isEmpty {
+                let out = spaced(heard)
+                if let typed = self.early, typed.job == current, !self.earlyIsTidy {
+                    // What went in at the stop ended in Google's guess: this is what it settled on.
+                    if typed.text != out, self.onSettledText?(typed.text, out) == true { self.early = (current, out) }
+                } else {
+                    // Nothing was on show yet at the stop.
+                    typeEarly(out, tidy: false, outcome: nil)
+                }
+            }
+            return heard
+        }
+
+        // With "type at once" off, the text is typed once, tidied. Even then nobody waits on a
+        // slow model: if the recording is being heard again and that has not answered a few
+        // seconds after the stop, a quick tidy of the live text is typed and the better text takes
+        // its place when it comes; and when Gemini does not answer at all, the live text goes in
+        // as heard rather than leave the keyboard on "Writing…".
+        // The recording is heard again only when asked for: otherwise the write-up is itself a
+        // tidy of the live text's words.
+        let wordsFirst = live != nil && !s.rehear
         if quickFirst, live != nil, !s.typeLiveFirst {
             let quickAfter = LocalDictation.quickSeconds, rawAfter = LocalDictation.slowSeconds
             // The write-up below is itself a tidy of the live text when the best models are used up,
             // or when Whisper is to hear everything and cannot run here: no second one is needed.
-            let wordsOnly = ModelPlan.bestModelsOut(s, limits: limits)
+            let wordsOnly = wordsFirst || ModelPlan.bestModelsOut(s, limits: limits)
                 || (s.onDevice == .always && OnDevice.isDownloaded && !OnDevice.usableInKeyboard)
             Task { @MainActor [weak self] in
                 let heard = await heardTask.value
@@ -540,6 +558,7 @@ final class LocalDictation {
             let r = try await WriteUp.run(client: gemini, apiKey: pack.key, settings: s, limits: limits, system: system, audioParts: parts,
                                           onDevice: whisper, liveText: { await heardTask.value },
                                           soundStaysHere: s.onDevice == .always && OnDevice.isDownloaded,
+                                          wordsFirst: wordsFirst, wordsWithin: wordsFirst ? min(30, max(10, answer / 2)) : 45,
                                           timeout: answer, budget: answer * 2)
             Kit.noteDailyLimits(r.dailyLimited)
             let transcript = TextRules.applyAlways(r.transcript, corrections: corrections)
@@ -585,7 +604,7 @@ final class LocalDictation {
                 let quiet = earlyIsTidy
                 settle(job: current)
                 if unchanged, out != typedEarly {
-                    Bridge.noteOutcome("The better text came after \(took). \(r.model)\(via)")
+                    Bridge.noteOutcome((quiet ? "The better text" : "The tidied text") + " came \(took) after the stop. \(r.model)\(via)")
                     onBetterText?(typedEarly, out, quiet)
                 } else if unchanged, note.isEmpty {
                     Bridge.noteOutcome("The text typed first and the better text came out the same. \(took)")

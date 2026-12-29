@@ -171,8 +171,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var learnFromFixes = true
     /// Show the words on the keyboard while speaking (Gemini's streaming speech model).
     public var liveText = true
-    /// Type the live text the moment speech ends, then swap in the tidied version.
-    public var typeLiveFirst = false
+    /// Type the live text the moment speech ends, then swap in the tidied version. Nothing
+    /// is waited for, so nothing can hold the typing up. Stored under a new name: the old
+    /// one was switched off for everybody at a time when the swap was slow and unreliable.
+    public var typeLiveFirst = true
+    /// Also send the recording to Gemini's best model to be heard a second time. Off: the
+    /// words the live text heard are tidied, which takes a second or two and uploads no sound.
+    public var rehear = false
     /// Holding the keyboard's mic key records until it is let go.
     public var holdToTalk = true
     /// When Whisper on this iPhone listens instead of Gemini. Nothing happens until its model is downloaded.
@@ -201,7 +206,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case singlish
         case useSamples, sampleCount, maxSeconds, keepMicMinutes, copyToClipboard, trailingSpace, sounds
         case saveToFolder, saveOriginal, historyDays, customSentences, consentAccepted, onboardingDone, apiBase
-        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes, liveText, typeLiveFirst, holdToTalk, onDevice
+        case autocorrect, keyHaptics, keyboardMic, smartModels, learnFromFixes, liveText, holdToTalk, onDevice
+        case typeLiveFirst = "typeAtOnce"
+        case rehear
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,6 +238,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         learnFromFixes = (try? c.decodeIfPresent(Bool.self, forKey: .learnFromFixes)) ?? d.learnFromFixes
         liveText = (try? c.decodeIfPresent(Bool.self, forKey: .liveText)) ?? d.liveText
         typeLiveFirst = (try? c.decodeIfPresent(Bool.self, forKey: .typeLiveFirst)) ?? d.typeLiveFirst
+        rehear = (try? c.decodeIfPresent(Bool.self, forKey: .rehear)) ?? d.rehear
         holdToTalk = (try? c.decodeIfPresent(Bool.self, forKey: .holdToTalk)) ?? d.holdToTalk
         onDevice = (try? c.decodeIfPresent(OnDeviceUse.self, forKey: .onDevice)) ?? d.onDevice
         saveToFolder = (try? c.decodeIfPresent(Bool.self, forKey: .saveToFolder)) ?? d.saveToFolder

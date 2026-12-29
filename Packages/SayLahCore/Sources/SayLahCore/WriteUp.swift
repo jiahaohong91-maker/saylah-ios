@@ -79,6 +79,7 @@ public enum WriteUp {
                            onDevice: (@Sendable () async throws -> String)? = nil,
                            liveText: (@Sendable () async -> String)? = nil,
                            soundStaysHere: Bool = false,
+                           wordsFirst: Bool = false, wordsWithin: TimeInterval = 45,
                            timeout: TimeInterval = 90, budget: TimeInterval? = nil, now: Date = Date()) async throws -> Outcome {
         var limited: [String] = []
         func note(_ models: [String]) {
@@ -91,7 +92,8 @@ public enum WriteUp {
                 // Words alone are quick to tidy: a model that has not answered by then will not.
                 let r = try await client.generate(apiKey: apiKey, models: ModelPlan.tidyOrder(settings, limits: limits, now: now),
                                                   system: system, parts: Prompt.userParts(heardText: heard), thinking: settings.thinking,
-                                                  timeout: min(timeout, 45), within: budget.map { min($0, 45) })
+                                                  timeout: min(timeout, wordsWithin),
+                                                  within: wordsWithin < 45 ? wordsWithin : budget.map { min($0, 45) })
                 note(r.dailyLimited)
                 // Words were heard, so an empty answer is Gemini's slip, not silence: keep the words.
                 let final = words(r.finalText).isEmpty ? heard : r.finalText
@@ -131,8 +133,10 @@ public enum WriteUp {
             throw GeminiError(.empty, onDevice == nil ? WriteUp.whisperNotHere : WriteUp.whisperHeardNothing)
         }
 
-        // 2. The best models are used up: the streaming model already heard this, and it hears about as well.
-        if bestOut, let liveText = liveText {
+        // 2. The streaming model already heard this, and it hears about as well. Its words are
+        // used when the best models are used up, and whenever the caller would rather have text
+        // in a second or two than wait for the recording to be heard again.
+        if bestOut || wordsFirst, let liveText = liveText {
             let heard = words(await liveText())
             if !heard.isEmpty { return await tidy(heard, by: .liveText, named: LiveText.model) }
         }
